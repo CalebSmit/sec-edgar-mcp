@@ -167,9 +167,21 @@ DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper", "DebtCurrent", "LongTerm
 
 
 def balance_lines(df, col) -> dict:
+    debt_stds = {"ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"}
+
+    def leases_only(r):
+        # Lease liabilities mapped as debt: Watsco's "Current portion of lease liabilities" (operating leases)
+        # was its whole "debt". Finance leases are debt-like and stay; other lease lines are left out (EV here
+        # excludes operating leases).
+        lab = str(r.get("label", "")) + " " + str(r["concept"])
+        return bool(re.search(r"(?i)lease", lab)) and not re.search(r"(?i)finance lease|capital lease|FinanceLease|CapitalLease|and (capital|finance) lease", lab) \
+            and not re.search(r"(?i)debt", str(r.get("label", "")))
+
     def total(stds):
         seen, vals, labs = set(), [], []
         for _, r in df.iterrows():
+            if set(stds) & debt_stds and r.get("standard_concept") in debt_stds and leases_only(r):
+                continue
             if r.get("standard_concept") in stds and r["concept"] not in seen and is_num(r.get(col)):
                 seen.add(r["concept"])
                 vals.append(r[col])
@@ -187,7 +199,9 @@ def balance_lines(df, col) -> dict:
                  if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and r.get(col) > 0
                  and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
                                r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
-                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|lease|capitalized", str(r["concept"]))]
+                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|lease|capitalized|liabilit|other", str(r["concept"]))
+                 and not str(r.get("label", "")).lower().startswith("total")]
+        # (FedEx's "Total other long-term liabilities" was taken for debt and doubled its debt to $50.8B)
         if extra:
             debt = (debt or 0) + sum(v for v, _ in extra)
             dl = dl + [lab + " (not a standard debt concept: check)" for _, lab in extra]

@@ -84,6 +84,55 @@ def check(t):
     return rows
 
 
+def debt_ref(facts, end):
+    """Total debt at a balance-sheet date from companyfacts: LongTermDebt (which includes the current
+    portion) or the noncurrent and current pieces, plus short-term borrowings."""
+    def at(tag):
+        pts = [p for p in facts.get("facts", {}).get("us-gaap", {}).get(tag, {}).get("units", {}).get("USD", [])
+               if not p.get("start") and abs((d(p["end"]) - end).days) <= 7]
+        return max(pts, key=lambda p: p["filed"])["val"] if pts else None
+    st = sum(v for v in (at("ShortTermBorrowings"), at("CommercialPaper")) if v) or 0
+    total = at("LongTermDebt")
+    if total is None:
+        parts = [at(t) for t in ("LongTermDebtNoncurrent", "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligations",
+                                 "DebtCurrent")]
+        total = sum(v for v in parts if v) or None
+    return (total + st) if total is not None else None
+
+
+def check_debt(t):
+    c, now, prev = analysis.pair(t)
+    facts = research._companyfacts(c.cik)
+    mine, ref = now["bs"]["debt"], debt_ref(facts, d(now["bs_date"]))
+    if mine is None and ref is None:
+        return None
+    ok = mine is not None and ref is not None and abs(mine - ref) <= 0.15 * max(abs(ref), 1)
+    return (t, now["bs_date"], mine, ref, "ok" if ok else "DIFF", "; ".join(now["bs"]["lines"]["Debt"])[:160])
+
+
+def debt_main(tickers):
+    bad = 0
+    for t in tickers:
+        try:
+            r = check_debt(t)
+        except Exception as e:
+            print(f"{t:6} FAILED {type(e).__name__}: {str(e)[:150]}")
+            bad += 1
+            continue
+        if r is None:
+            continue
+        bad += r[4] != "ok"
+        m = "-" if r[2] is None else f"{r[2] / 1e6:,.1f}"
+        x = "-" if r[3] is None else f"{r[3] / 1e6:,.1f}"
+        print(f"{r[0]:6} {r[1]} debt  snapshot {m:>12}  companyfacts {x:>12}  {r[4]}  | {r[5]}")
+    print(f"\n{bad} debt differences or failures")
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--debt"]:
+    tools.configure()
+    debt_main(sys.argv[2:])
+    sys.exit(0)
+
 if __name__ == "__main__":
     tools.configure()
     bad = 0
@@ -98,3 +147,4 @@ if __name__ == "__main__":
             bad += 1
             print(f"{t:6} FAILED {type(e).__name__}: {str(e)[:200]}")
     print(f"\n{bad} differences or failures")
+
