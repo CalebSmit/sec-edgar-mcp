@@ -81,7 +81,12 @@ def compute(L: dict, B: dict, days: float = 365.0) -> dict:
     gp = L.get("gross_profit") if is_num(L.get("gross_profit")) else (
         L["revenue"] - L["cogs"] if is_num(L.get("revenue")) and is_num(L.get("cogs")) else None)
     ebitda = ebit + L["da"] if is_num(ebit) and is_num(L.get("da")) else None
-    tax_rate = _div(L.get("tax"), L.get("pretax"))
+    tax, pre, ni = L.get("tax"), L.get("pretax"), L.get("net_income")
+    # Some filers present tax expense as a negative line (Xylem: -20% "rates"). Net income says which it is:
+    # pretax - tax = net income when the tax is an expense.
+    if is_num(tax) and is_num(pre) and is_num(ni) and tax < 0 and abs((pre + tax) - ni) < abs((pre - tax) - ni):
+        tax = -tax
+    tax_rate = _div(tax, pre)
     nopat = ebit * (1 - min(max(tax_rate, 0.0), 0.5)) if is_num(ebit) and tax_rate is not None else None
     debt, cash, eq = B.get("debt"), B.get("cash"), B.get("equity")
     invested = debt + eq - (cash or 0) if is_num(debt) and is_num(eq) else None

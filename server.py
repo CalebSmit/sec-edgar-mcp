@@ -163,7 +163,7 @@ async def read_filing(ticker: str, form: str = "10-K", which: str | None = None,
 
 
 @mcp.tool(annotations=READ)
-async def get_notes(ticker: str, note: str | None = None, form: str = "10-K", which: str | None = None,
+async def get_notes(ticker: str, note: str | None = None, form: str | None = None, which: str | None = None,
                     offset: int = 0, max_chars: int = 15000) -> str:
     """Notes to the financial statements of a 10-K or 10-Q (latest or past via which). Without note: the list of notes.
     With note = a number or words from a title ("debt", "leases", "income taxes", "acquisitions", "revenue",

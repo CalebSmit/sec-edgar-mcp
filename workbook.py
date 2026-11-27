@@ -40,6 +40,46 @@ FMT = {"money": '#,##0.0;(#,##0.0);"-"', "pct": '0.0%;-0.0%;"-"', "mult": '0.0"x
        "shares": '#,##0.0', "price": '#,##0.00'}
 
 
+WORDS = {"ebitda": "EBITDA", "ebit": "EBIT", "ev": "EV", "ltm": "LTM", "nci": "NCI", "pref": "preferred", "bps": "bps",
+          "sga": "SG&A", "rnd": "R&D", "da": "D&A", "fy": "FY", "roic": "ROIC", "roe": "ROE"}
+
+
+def pretty(name: str) -> str:
+    """basis_latest -> Basis latest; bps_SG&A -> SG&A (bps); ebitda_margin_prior -> EBITDA margin prior.
+    Headers that are already words ("Debt / EBITDA") are kept."""
+    n = str(name)
+    if " " in n or "/" in n:
+        return n
+    if n.startswith("bps_"):
+        return n[4:] + " (bps)"
+    if n == "change_bps":
+        return "Change (bps)"
+    parts = [WORDS.get(w.lower(), w) for w in n.split("_")]
+    s = " ".join(parts)
+    return s[:1].upper() + s[1:]
+
+
+README = [
+    ("What this is", "Figures from SEC EDGAR filings, each sheet from one command of the sec-edgar Skill. Every filing used is "
+                     "on the Sources sheet with its link."),
+    ("Units", "Money in millions of the reporting currency (USD unless a currency is named); margins and growth as "
+              "percentages; multiples as x; basis points (bps) and days as whole numbers."),
+    ("EBITDA", "Reported operating income (EBIT) + depreciation and amortization from the cash flow statement. Unadjusted: no "
+               "add-backs. Where a company has no operating income line, EBIT = pretax income + interest expense, and the "
+               "notes say so."),
+    ("LTM", "Last twelve months = fiscal year + current year to date - prior year to date, from the company's own XBRL "
+            "statements. The prior period is the filing for the same fiscal period a year earlier."),
+    ("Bridge (bps)", "The parts of the EBITDA margin change add up to the change. A positive SG&A, R&D or other figure means "
+                     "that cost fell as a share of revenue (it raised the margin)."),
+    ("EV", "Price x cover-page shares + debt (no leases) + preferred + noncontrolling interest - cash, from the balance "
+           "sheet of the same filing. Captive finance debt is included."),
+    ("Blank cells", "The filing does not report that line (for example no interest expense line, so no coverage ratio), or "
+                    "the ratio is not meaningful (negative or zero denominator). The Markdown output names the cause."),
+    ("Prices", "As supplied by the user, or Yahoo Finance's unofficial endpoint where the price source says so. Use the "
+               "firm's licensed source for anything in a report."),
+]
+
+
 def write(path: str, sheets: dict[str, list[dict]], sources: list[dict] | None = None, notes: dict[str, str] | None = None) -> str:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -57,7 +97,7 @@ def write(path: str, sheets: dict[str, list[dict]], sources: list[dict] | None =
         kinds = {c: _kind(c) for c in cols}
         heads = []
         for c in cols:
-            h = str(c)
+            h = pretty(c)
             if kinds[c] == "money" and "($M)" not in h:
                 h += " ($M)"
             if kinds[c] == "shares":
@@ -93,6 +133,12 @@ def write(path: str, sheets: dict[str, list[dict]], sources: list[dict] | None =
             width = max([len(h) * 0.9] + [len(str(ws.cell(i, j).value or "")) for i in range(start + 1, min(ws.max_row, 60) + 1)])
             ws.column_dimensions[get_column_letter(j)].width = max(9, min(48, width + 2))
         ws.row_dimensions[start].height = 32
+    rm = wb.create_sheet("Read me")
+    for k, v in README:
+        rm.append([k, v])
+        rm.cell(rm.max_row, 1).font = Font(bold=True)
+        rm.cell(rm.max_row, 2).alignment = Alignment(wrap_text=True, vertical="top")
+    rm.column_dimensions["A"].width, rm.column_dimensions["B"].width = 16, 110
     if sources:
         ws = wb.create_sheet("Sources")
         cols = list(dict.fromkeys(k for r in sources for k in r))

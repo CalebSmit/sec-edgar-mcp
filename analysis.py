@@ -101,13 +101,24 @@ def da_line(df, col) -> tuple[float | None, str]:
     for _, r in df.iterrows():
         if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
             return abs(r[col]), str(r.get("label"))
-    for _, r in df.iterrows():      # IFRS filers: one combined D&A line under its own standard concept
-        if r.get("standard_concept") == "DepreciationAmortizationCF" and is_num(r.get(col)):
-            return abs(r[col]), str(r.get("label"))
-    parts = [(r[col], str(r.get("label"))) for _, r in df.iterrows()
-             if r.get("standard_concept") in ("DepreciationExpense", "AmortizationOfIntangibles") and is_num(r.get(col))]
-    if parts:
+    # Depreciation plus amortization when depreciation is its own line. The DepreciationAmortizationCF
+    # standard concept is SAP's combined IFRS line but also Flowserve's and Xylem's amortization-only
+    # line ("Amortization", AdjustmentForAmortization): taking it alone dropped their depreciation
+    # ($79M and $267M) and understated EBITDA.
+    dep = [(r[col], str(r.get("label"))) for _, r in df.iterrows()
+           if r.get("standard_concept") == "DepreciationExpense" and is_num(r.get(col))]
+    amort = [(r[col], str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col)) and (
+             r.get("standard_concept") == "AmortizationOfIntangibles" or
+             (r.get("standard_concept") == "DepreciationAmortizationCF" and not re.search(r"(?i)deprec", str(r.get("label")) + str(r["concept"]))))]
+    if dep:
+        parts = dep + amort
         return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
+    for _, r in df.iterrows():      # IFRS filers: one combined D&A line under its own standard concept
+        if r.get("standard_concept") == "DepreciationAmortizationCF" and is_num(r.get(col)) and \
+                re.search(r"(?i)deprec", str(r.get("label")) + str(r["concept"])):
+            return abs(r[col]), str(r.get("label"))
+    if amort:
+        return abs(sum(v for v, _ in amort)), " + ".join(lab for _, lab in amort) + " (amortization only: no depreciation line found)"
     for _, r in df.iterrows():
         lab = str(r.get("label", ""))
         if re.search(r"depreciation", lab, re.I) and re.search(r"amorti", lab, re.I) and is_num(r.get(col)):
@@ -370,6 +381,8 @@ def snapshot(c, f, all_filings) -> dict:
     if not is_num(lines.get("gross_profit")) and is_num(lines.get("revenue")) and is_num(lines.get("cogs")):
         lines["gross_profit"] = lines["revenue"] - lines["cogs"]
     lines["ebitda"] = lines["ebit"] + lines["da"] if is_num(lines.get("ebit")) and is_num(lines.get("da")) else None
+    if is_num(lines.get("da")) and is_num(lines.get("revenue")) and lines["revenue"] > 0 and lines["da"] / lines["revenue"] < 0.01:
+        notes.append(f"D&A is only {lines['da'] / lines['revenue']:.1%} of revenue: check the cash flow statement before using EBITDA")
     bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
     shares, shares_date = st["shares"], st["shares_date"]
     # Cover-page counts are sometimes tagged at the wrong scale (XBRL US rule DQC_0095 exists for it):
@@ -566,7 +579,11 @@ def other_items(prev: dict, now: dict, top: int = 5) -> list[str]:
         moves.append(((vb or 0) - (va or 0), lab, va, vb))
     moves.sort(key=lambda m: -abs(m[0]))
     shown = [m for m in moves[:top] if abs(m[0]) >= 1e6]
-    lines = [f"{lab}: {money(va) or 'none'} -> {money(vb) or 'none'} ($M)" for _, lab, va, vb in shown]
+    def word(v):     # costs are positive here, so the sign says what the line was, whatever its label says
+        return "none" if not v else f"{money(abs(v))} {'charge' if v > 0 else 'income'}"
+    # Flowserve's "Loss on sale of business" came through as "Gain on sale of business: 123.9": the label is
+    # the tag's, the sign is the filing's. The words now come from the sign.
+    lines = [f"{lab}: {word(va)} -> {word(vb)} ($M)" for _, lab, va, vb in shown]
     oa, ob = prev["lines"], now["lines"]
     if all(is_num(oa.get(k)) for k in ("gross_profit", "ebit")) and all(is_num(ob.get(k)) for k in ("gross_profit", "ebit")):
         bucket = lambda L: L["gross_profit"] - L["ebit"] - (L.get("sga") or 0) - (L.get("rnd") or 0)
@@ -619,6 +636,13 @@ def _run_all(tickers, fn):
     return ts, results
 
 
+def _drop_empty(head: list[str], rows: list[list]) -> str:
+    """A table without the columns that are blank for every row ("Operating margin" is used only by
+    companies with no cost-of-revenue line, and was an empty column in most comp sets)."""
+    keep = [j for j in range(len(head)) if j < 2 or any(j < len(r) and str(r[j]).strip() for r in rows)]
+    return md_table([head[j] for j in keep], [[r[j] for j in keep] for r in rows])
+
+
 def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: str | None = None) -> tuple[str, list[dict]]:
     ts, res = _run_all(tickers, lambda t: pair(t, as_of=as_of))
     summary, bridge, detail, errors, data, sources = [], [], [], [], [], []
@@ -639,7 +663,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
                         tools.pct(ma["ebitda"]), tools.pct(mb["ebitda"]), bps(b.get("total")), top])
         cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
         bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
-        notes = sorted(set(now["notes"] + prev["notes"]))
+        notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith("shares are the sum")]))
         data.append({"ticker": t, "company": c.name, "basis_latest": now["basis"], "basis_prior": prev["basis"],
                      "revenue_prior": ra, "revenue_latest": rb, "revenue_growth": g,
                      "ebitda_prior": prev["lines"].get("ebitda"), "ebitda_latest": now["lines"].get("ebitda"),
@@ -657,11 +681,16 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
                          ("EBITDA margin", "ebitda")):
             a_, b_ = ma[key], mb[key]
             rows.append([lab, tools.pct(a_), tools.pct(b_), bps(b_ - a_) if a_ is not None and b_ is not None else ""])
-        block += [md_table(["", prev["basis"], now["basis"], "Change (bps)"], rows), ""]
+        block += [md_table(["", prev["basis"], now["basis"], "Change in the ratio (bps)"], rows), "",
+                  "_A cost ratio that rose shows + here and - in the bridge above, which shows the effect on EBITDA margin._", ""]
         oth = other_items(prev, now)
         if oth and "Other operating items" in parts and abs(parts["Other operating items"]) >= 0.0025:
-            block += ["Inside \"other operating items\" (LTM, a year earlier -> latest; costs positive, income in brackets):", ""] + [f"- {x}" for x in oth] + [""]
+            block += ["Inside \"other operating items\" (LTM, a year earlier -> latest; \"charge\" lowers EBIT, \"income\" raises it):", ""] + [f"- {x}" for x in oth] + [""]
         ev_ = events(c, as_of=as_of)
+        if g is not None and g > 0.15 and any("acquisition" in e for e in ev_):
+            block += [f"**Revenue grew {g:.0%} and an acquisition closed in the window: the LTM figures include the acquired "
+                      "business only from its closing date, so they are not pro forma. Growth and margins mix the deal with the "
+                      "existing business.**", ""]
         if ev_:
             block += ["8-K events in the last 13 months:", ""] + [f"- {x}" for x in ev_] + [""]
         if include_mdna:
@@ -682,7 +711,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
            md_table(["Ticker", "Latest period", "Revenue growth", "EBITDA prior ($M)", "EBITDA latest ($M)", "Margin prior",
                      "Margin latest", "Change (bps)", "Biggest driver"], summary), "",
            "**Where the change came from (basis points of revenue; the parts add up to the change)**", "",
-           md_table(["Ticker", "Change", "Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"], bridge), "",
+           _drop_empty(["Ticker", "Change", "Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"], bridge), "",
            "_EBITDA here is reported EBIT (operating income) + D&A from the cash flow statement: unadjusted, before any "
            "add-backs. LTM = fiscal year + current YTD - prior YTD from the company's own XBRL statements; the prior period is the "
            "filing for the same fiscal period a year earlier. A positive SG&A, R&D or other figure means those costs fell as a "
@@ -738,6 +767,10 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
         if cur != "USD" and t not in prices:
             errors.append(f"- {t}: reports in {cur}. Pass its prices in {cur} per ordinary share (TICKER=now:year_ago); a US "
                           "quote is often an ADR in USD, which may represent more or less than one share.")
+            continue
+        if t in prices and len(prices[t]) != 2:
+            errors.append(f"- {t}: the EV bridge needs two prices, now and a year ago ({t}=now:year_ago); got one. "
+                          "For today's multiples alone, use the multiples command.")
             continue
         if t in prices and len(prices[t]) == 2:
             p_now, p_prev = float(prices[t][0]), float(prices[t][1])
@@ -811,7 +844,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
         ev_ = events(c, as_of=as_of)
         if ev_:
             detail += ["8-K events in the last 13 months (acquisitions, disposals and financings move debt and cash):", ""] + [f"- {x}" for x in ev_] + [""]
-        notes = sorted(set(now["notes"] + prev["notes"]))
+        notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith("shares are the sum")]))
         if notes:
             detail += ["Notes: " + "; ".join(notes) + ".", ""]
         for f in {x.accession_no: x for x in [now["filing"], prev["filing"]]}.values():

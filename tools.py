@@ -346,6 +346,7 @@ SHARE_COUNT = re.compile(r"Shares|WeightedAverageNumber", re.I)
 
 def clean_text(s: str) -> str:
     s = (s or "").replace("\xa0", " ")
+    s = re.sub("[\u200b\u200c\u200d\u2060\ufeff]", "", s)      # zero-width characters some filers' HTML carries
     s = re.sub(r"[ \t]+", " ", s)
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
@@ -415,6 +416,9 @@ def get_gpc_business_profile(ticker: str, max_chars: int = 15000, risk_offset: i
     bkey, rkey = ITEM_KEYS["business"][kind], ITEM_KEYS["risk"][kind]
     business, bnote = window(item_text(f, bkey, tk), 0, half)
     risks, rnote = window(item_text(f, rkey, tk), risk_offset, half)
+    # window() says "call again with offset=N"; this tool pages the two sections differently
+    bnote = bnote.replace("call again with offset=", f"read {ticker_of(c) or ticker} --section {bkey.split()[-1]} --offset ")
+    rnote = rnote.replace("call again with offset=", "call again with risk_offset=")
     names = {"Item 1": "Item 1. Business", "Item 1A": "Item 1A. Risk Factors", "Item 4": "Item 4. Information on the Company",
              "Item 3": "Item 3. Key Information (3.D is Risk Factors)"}
     out = [f"## {c.name}: business profile from the {f.form} filed {f.filing_date}", "",

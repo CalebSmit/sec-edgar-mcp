@@ -104,7 +104,7 @@ def ownership(ticker: str, days: int = 365, max_filings: int = 80) -> str:
         trades.sort(key=lambda kv: -(kv[1]["bought_val"] + kv[1]["sold_val"]))
         rows = [[k, v["position"], f"{v['bought']:,.0f}" if v["bought"] else "", _m(v["bought_val"]) if v["bought"] else "",
                  f"{v['sold']:,.0f}" if v["sold"] else "", _m(v["sold_val"]) if v["sold"] else "",
-                 "yes" if v["plan"] else "", v["last"]] for k, v in trades]
+                 "yes" if v["plan"] else "no", v["last"]] for k, v in trades]
         tb = sum(v["bought_val"] for _, v in trades)
         ts = sum(v["sold_val"] for _, v in trades)
         out += [md_table(["Insider", "Position", "Shares bought", "Bought ($M)", "Shares sold", "Sold ($M)", "10b5-1 plan", "Last trade"], rows), "",

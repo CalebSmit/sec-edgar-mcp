@@ -81,7 +81,7 @@ def main() -> int:
     p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--limit", type=int, default=10)
     p = sub.add_parser("section"); p.add_argument("ticker"); p.add_argument("item"); p.add_argument("--form", default="10-K"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("read"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--section"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
-    p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
+    p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
     p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
     p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12)
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)

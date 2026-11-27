@@ -177,6 +177,10 @@ class Bridge(unittest.TestCase):
         both = frame(["Y"], [("us-gaap_DepreciationDepletionAndAmortization", "D&A", "DepreciationExpense", [400.0]),
                              ("us-gaap_AmortizationOfIntangibleAssets", "Amortization of intangibles", "AmortizationOfIntangibles", [80.0])])
         self.assertEqual(analysis.da_line(both, "Y")[0], 400.0)      # the combined line already includes it
+        # Flowserve: the amortization-only line carries the DepreciationAmortizationCF standard concept
+        fls = frame(["Y"], [("us-gaap_Depreciation", "Depreciation", "DepreciationExpense", [79.2]),
+                            ("us-gaap_AdjustmentForAmortization", "Amortization of intangible and other assets", "DepreciationAmortizationCF", [16.2])])
+        self.assertAlmostEqual(analysis.da_line(fls, "Y")[0], 95.4)
 
     def test_debt_is_not_counted_twice(self):
         # us-gaap LongTermDebt already includes the current portion
@@ -199,7 +203,7 @@ class Bridge(unittest.TestCase):
         now = {"between": {"x_Eng": ("Engineering", 527e6)},
                "lines": {"gross_profit": 2530e6, "ebit": 570e6, "sga": 1300e6, "rnd": 0}}
         out = analysis.other_items(prev, now)
-        self.assertTrue(out[0].startswith("Impairment charges: 370.0 -> none"))
+        self.assertTrue(out[0].startswith("Impairment charges: 370.0 charge -> none"))
         self.assertTrue(any(x.startswith("Not explained") for x in out))   # 1,090 -> 660 is -430; lines explain -303
 
 
@@ -324,10 +328,10 @@ class Workbook(unittest.TestCase):
             wb = load_workbook(p)
             ws = wb["Margins"]
             heads = [c.value for c in ws[1]]
-            self.assertIn("revenue_latest ($M)", heads)
+            self.assertIn("Revenue latest ($M)", heads)
             row = {h: c for h, c in zip(heads, ws[2])}
-            self.assertAlmostEqual(row["revenue_latest ($M)"].value, 77_773.0)
-            self.assertIn("%", row["ebitda_margin_latest"].number_format)
+            self.assertAlmostEqual(row["Revenue latest ($M)"].value, 77_773.0)
+            self.assertIn("%", row["EBITDA margin latest"].number_format)
             self.assertIn('"x"', row["Debt / EBITDA"].number_format)
             self.assertEqual(wb["Sources"]["F2"].hyperlink.target, "https://www.sec.gov/x")
 

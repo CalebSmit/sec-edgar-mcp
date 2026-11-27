@@ -107,10 +107,22 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
 
 
 # ---------- notes to the financial statements ----------
-def get_notes(ticker: str, note: str | None = None, form: str = "10-K", which: str | None = None,
+def get_notes(ticker: str, note: str | None = None, form: str | None = None, which: str | None = None,
               offset: int = 0, max_chars: int = 15000) -> str:
     c = company(ticker)
-    f = pick_filing(c, form, which)
+    if not form and not which:
+        # The newest notes: a 10-Q filed after the 10-K updates debt, leases, commitments. ITT's 10-K note
+        # said $783M of debt; its 10-Q, after an acquisition, $3.5 billion.
+        cands = []
+        for fm in ("10-K", "10-Q", "20-F", "40-F"):
+            fl = c.get_filings(form=fm)
+            if fl is not None and len(fl):
+                cands.append(fl.latest())
+        if not cands:
+            raise UserError(f"{c.name} has no 10-K or 10-Q on EDGAR.")
+        f = max(cands, key=lambda x: str(x.filing_date))
+    else:
+        f = pick_filing(c, form or "10-K", which)
     doc = tools.parsed(f)
     notes = list(getattr(doc, "notes", None) or [])
     if not notes:
