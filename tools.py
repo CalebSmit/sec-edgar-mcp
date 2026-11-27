@@ -245,9 +245,41 @@ def item_text(f, key: str, doc=None) -> str:
     return disk_cached("item", f"{f.accession_no}:{key}", lambda: _item_text(f, key, doc))
 
 
+# the words an item's own heading carries, to tell the item from a running page header that repeats its number
+ITEM_TITLE = {"Item 1": "business", "Item 1A": "risk", "Item 1C": "cyber", "Item 2": "management", "Item 3": "legal",
+              "Item 7": "management", "Item 7A": "market risk"}
+
+
+def _fast_item(f, key: str) -> str:
+    """The item from the primary document's plain text, found by heading: 3-8 times faster than parsing the
+    filing (Caterpillar's Item 7: 1.0 s against 7.3 s), and it found all of Grainger's 10-Q MD&A where the
+    parser returned 4,292 characters. Accepted only when the stretch is long and starts with the item's own
+    title: Microsoft repeats "PART II Item 7" atop every page, and Deere's Item 7 is a cross-reference."""
+    if key not in ITEM_TITLE or not str(f.form).upper().startswith(("10-K", "10-Q")) or str(f.form).upper() == "10-KT":
+        return ""
+    try:
+        txt = disk_cached("primary", f.accession_no, lambda: primary_html_text(f))
+    except Exception:
+        return ""
+    num = key.split()[-1].upper()
+    # the item's heading repeated on every page (Microsoft): each page is a stretch, so the longest is one page
+    limit = 5 if str(f.form).upper().startswith("10-Q") else 3      # a 10-Q has two Item 2s (Part I and II), each in the contents
+    if not txt or sum(1 for m in ITEM_HEAD.finditer(txt) if m.group(1).upper() == num) > limit:
+        return ""
+    found = _by_heading(txt, num)
+    head = found[:250].lower().replace("’", "'")
+    if len(found) >= 3000 and ITEM_TITLE[key] in head:
+        return found
+    return ""
+
+
 def _item_text(f, key: str, doc=None) -> str:
-    """An item's text: the parser's, else found by heading in the full text, else (for an item that points
-    to a caption elsewhere in the document) the text under that caption."""
+    """An item's text: from the primary document by heading when that is clearly the item, else the parser's,
+    else found by heading in the full text, else (for an item that points to a caption elsewhere in the
+    document) the text under that caption."""
+    fast = _fast_item(f, key)
+    if fast:
+        return clean_text(fast)
     doc = doc if doc is not None else parsed(f)
     text = ""
     for k in (key, f"Part I, {key}", f"Part II, {key}"):
