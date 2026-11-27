@@ -34,6 +34,11 @@ CMDS = [
     ["changes", "OSK", "1A", "--max", "3"],
     ["screen", "--like", "CAT"],
     ["fulltext", "tariff", "--tickers", "CAT,DE", "--forms", "10-Q", "--start", "2026-01-01"],
+    ["quarters", "OSK", "DE"],
+    ["multiples", "CAT", "DE", "AGCO", "OSK", "--prices", "CAT=561.31,DE=471.20,AGCO=104.50,OSK=128.40", "--xlsx", "/work/m.xlsx"],
+    ["pack", "CAT", "DE", "AGCO", "OSK", "--prices", "CAT=561.31:373.73,DE=471.20:410.15,AGCO=104.5,OSK=128.4", "--xlsx", "/work/p.xlsx"],
+    ["footnotes", "OSK", "total compensation", "--form", "DEF 14A", "--max", "2"],
+    ["margins", "SAP", "FDX", "UNH", "--no-mdna"],
 ]
 for args in CMDS:
     t = time.time()

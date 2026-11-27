@@ -127,3 +127,11 @@ and a test.
 - 15:49 69-company cross-check with net income: 418 exact matches; fixed continuing-operations P/E
   (Middleby 163x -> 22.7x), recast year-earlier figures flagged (Honeywell), Flowserve's zero revenue tag in
   the screen, proxies read from the primary document (4 min 21 s -> 5 s for a search, 128 s -> 3 s to read).
+- 16:07 Third review (Claude's whole answer, distributors): Ferguson's fiscal-year change gave a wrong LTM
+  (now refused, latest fiscal year used); Grainger's $196M one-time loss now quoted; not-pro-forma also from
+  acquisition cash; notes units, takeover hints, nearest-period --which, history --as-of.
+- 16:26 Fourth review (small caps): Aebi Schmidt's EV understated by $490M (unmapped term-loan concept); P/E
+  flagged when non-operating items dominate (Blue Bird); debt-note synonyms; wrong-match search warning.
+- 16:33 Debt cross-check over 76 companies: two faults in the newest rule (FedEx's other liabilities taken
+  for debt; lease lines), fixed. Eval 57 of 57. Final build: 14 of 14 commands in the proxied container,
+  smoke test 21 tools.
