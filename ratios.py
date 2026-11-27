@@ -194,10 +194,12 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         st, kst = analysis.statements(q), analysis.statements(tenks[0])
         qi, qc = analysis._col(st["inc"], "YTD"), analysis._col(st["cf"], "YTD")
         ki, kc = _cols(kst["inc"], "FY"), _cols(kst["cf"], "FY")
-        if len(qi) >= 2 and len(qc) >= 2 and ki and kc:
+        # the year-earlier YTD column by date, as in the margin bridge (Fortune Brands' stray June column)
+        pi, pc = analysis._year_before(st["inc"], qi)[1], analysis._year_before(st["cf"], qc)[1]
+        if qi and qc and pi is not None and pc is not None and ki and kc:
             fy = flow_lines(kst["inc"], kst["cf"], ki[0], kc[0])
             cur = flow_lines(st["inc"], st["cf"], qi[0], qc[0])
-            pri = flow_lines(st["inc"], st["cf"], qi[1], qc[1])
+            pri = flow_lines(st["inc"], st["cf"], pi, pc)
             L = {k: fy[k] + cur.get(k) - pri.get(k) if all(is_num(v) for v in (fy[k], cur.get(k), pri.get(k))) else None for k in fy}
             bcol = _inst_cols(st["bs"])[0]
             cols.insert(0, (f"LTM {str(tools.period(q))[:10]}", compute(L, stock_lines(st["bs"], bcol))))

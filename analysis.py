@@ -211,7 +211,9 @@ def balance_lines(df, col) -> dict:
                  if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and r.get(col) > 0
                  and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
                                r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
-                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|lease|capitalized|liabilit|other|floorplan|floor_plan", str(r["concept"]))
+                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|capitalized|liabilit|other|floorplan|floor_plan", str(r["concept"]))
+                 # a lease line only when it is also debt: Kroger's kr_LongTermDebtAndFinanceLease ($15.2B) had been skipped
+                 and (not re.search(r"(?i)lease", str(r["concept"])) or re.search(r"Debt", str(r["concept"]).split("_")[-1]))
                  and not re.search(r"(?i)floor ?plan", str(r.get("label", "")))     # dealers' inventory financing (Titan Machinery): working capital
                  and not str(r.get("label", "")).lower().startswith("total")]
         # (FedEx's "Total other long-term liabilities" was taken for debt and doubled its debt to $50.8B)
@@ -370,6 +372,25 @@ def _extract(f) -> dict:
     return out
 
 
+def _year_before(df, cols):
+    """(frame, the YTD column ending about a year before the first), or (frame, None)."""
+    if not cols:
+        return df, None
+    end = datetime.fromisoformat(str(cols[0])[:10])
+    for c in cols[1:]:
+        if 350 <= (end - datetime.fromisoformat(str(c)[:10])).days <= 380:
+            return df, c
+    return df, None
+
+
+def _year_ago_filing(f, all_filings):
+    """The 10-Q for the same fiscal period a year before f, if there is one."""
+    end = datetime.fromisoformat(tools.period(f))
+    cands = [x for x in all_filings if x.form.startswith("10-Q") and tools.period(x)
+             and 350 <= (end - datetime.fromisoformat(tools.period(x))).days <= 380]
+    return cands[0] if cands else None
+
+
 def _std_any(df, names):
     for _, r in df.iterrows():
         if any(str(r["concept"]).endswith("_" + n) or r.get("standard_concept") == n for n in names):
@@ -422,8 +443,27 @@ def snapshot(c, f, all_filings) -> dict:
         kst = statements(k)
         kinc, kcf = kst["inc"], kst["cf"]
         qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
-        if len(qi) < 2 or len(qc) < 2:
-            raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no prior-year YTD column, so no LTM.")
+        if not qi or not qc:
+            raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no year-to-date column, so no LTM.")
+        # The year-earlier YTD column, chosen by date: Fortune Brands' 10-Q carries a stray June 2026 YTD column,
+        # and "the second YTD column" was taken for the year-earlier one (its LTM revenue came out blank). When
+        # the filing has none, the year-earlier 10-Q's own YTD column is used.
+        pinc, pi_col = _year_before(inc, qi)
+        pcf, pc_col = _year_before(cfs, qc)
+        if pi_col is None or pc_col is None:
+            ago = _year_ago_filing(f, all_filings)
+            if ago is None:
+                raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no prior-year YTD column, and there is no "
+                                "10-Q for that period a year earlier, so no LTM.")
+            ast_ = statements(ago)
+            used.append(ago)
+            if pi_col is None:
+                pinc, pi_col = ast_["inc"], (_col(ast_["inc"], "YTD") or [None])[0]
+            if pc_col is None:
+                pcf, pc_col = ast_["cf"], (_col(ast_["cf"], "YTD") or [None])[0]
+            notes.append(f"the year-earlier YTD figures come from the {ago.form} filed {ago.filing_date} (as first reported)")
+            if pi_col is None or pc_col is None:
+                raise UserError(f"{c.name}: no year-earlier YTD column could be found, so no LTM.")
         # The year to date must start where the 10-K's fiscal year ended: about 91 days a quarter. Ferguson
         # moved from a July to a December year-end; its fiscal year to July 2025 + calendar 2026 to June -
         # calendar 2025 to June skipped August to December 2025 and was taken for an LTM.
@@ -434,7 +474,7 @@ def snapshot(c, f, all_filings) -> dict:
                                  f"{k.form} to {tools.period(k)} ({gap} days apart): the fiscal calendar changed, so no LTM can "
                                  "be built from these filings")
         fy_i, fy_c = income_lines(kinc, _col(kinc, "FY")[0]), None
-        cur_i, pri_i = income_lines(inc, qi[0]), income_lines(inc, qi[1])
+        cur_i, pri_i = income_lines(inc, qi[0]), income_lines(pinc, pi_col)
         lines = {}
         for key in fy_i:
             a, b, x = fy_i[key], cur_i[key], pri_i[key]
@@ -442,15 +482,16 @@ def snapshot(c, f, all_filings) -> dict:
         kcol = _col(kinc, "FY")[0]
         kmap = {r["concept"]: r.get(kcol) for _, r in kinc.iterrows()}
         is_rows = []
+        pmap = {r["concept"]: r.get(pi_col) for _, r in pinc.iterrows()}
         for _, r in inc.iterrows():
-            a, b, x = kmap.get(r["concept"]), r.get(qi[0]), r.get(qi[1])
+            a, b, x = kmap.get(r["concept"]), r.get(qi[0]), pmap.get(r["concept"])
             is_rows.append((r["concept"], str(r.get("label")), r.get("standard_concept"),
                             a + b - x if all(is_num(v) for v in (a, b, x)) else None))
         # A one-off line (an impairment, a loss on a sale) is often in the 10-K's year and absent from
         # this year's 10-Q because there was none this year. Requiring all three columns dropped it, so
         # here a line not presented in a period counts as zero, and lines come from both filings.
         qcur = {r["concept"]: r.get(qi[0]) for _, r in inc.iterrows()}
-        qpri = {r["concept"]: r.get(qi[1]) for _, r in inc.iterrows()}
+        qpri = pmap
         z = lambda v: v if is_num(v) else 0.0
         ok_, oq = orientation(kinc, kcol), orientation(inc, qi[0])
         between = {}
@@ -458,7 +499,7 @@ def snapshot(c, f, all_filings) -> dict:
             between[cpt] = (lab, ok_ * z(kmap.get(cpt)) + oq * (z(qcur.get(cpt)) - z(qpri.get(cpt))))
         fy_c, fl_lab = da_line(kcf, _col(kcf, "FY")[0])
         cur_c, da_lab = da_line(cfs, qc[0])
-        pri_c, _ = da_line(cfs, qc[1])
+        pri_c, _ = da_line(pcf, pc_col)
         lines["da"] = fy_c + cur_c - pri_c if all(is_num(v) for v in (fy_c, cur_c, pri_c)) else None
         kprev = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(k.filing_date)), None)
         if kprev is not None and tools.period(kprev) and tools.period(k):
