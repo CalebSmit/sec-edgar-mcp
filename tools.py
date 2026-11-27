@@ -114,7 +114,7 @@ def annual_forms(c: Company) -> list[str]:
     """The annual form(s) this company files, 10-K first."""
     out = []
     for form in ANNUAL:
-        fl = c.get_filings(form=form)
+        fl = c.get_filings(form=form, amendments=False)
         if fl is not None and len(fl):
             out.append(form)
     return out
@@ -122,11 +122,13 @@ def annual_forms(c: Company) -> list[str]:
 
 def latest_filing(c: Company, form: str):
     form = form.upper().strip()
-    filings = c.get_filings(form=form)
+    # an amendment (10-K/A) often holds only Part III and no statements: Standex's and National Presto's
+    # were filed after the 10-K and taken for the annual report, which broke their LTMs
+    filings = c.get_filings(form=form, amendments=form.endswith("/A"))
     f = filings.latest() if filings is not None and len(filings) else None
     if f is None and form in ANNUAL:
         for alt in ANNUAL:
-            fl = c.get_filings(form=alt) if alt != form else None
+            fl = c.get_filings(form=alt, amendments=False) if alt != form else None
             if fl is not None and len(fl):
                 return fl.latest()
     if f is None and form == "10-Q" and any(x != "10-K" for x in annual_forms(c)):
@@ -585,7 +587,7 @@ def get_financial_statements(ticker: str, years: int = 3) -> str:
     forms = annual_forms(c)
     if not forms:
         raise UserError(f"{c.name} has no 10-K, 20-F or 40-F on EDGAR.")
-    fl = c.get_filings(form=forms[0])
+    fl = c.get_filings(form=forms[0], amendments=False)
     # A 10-K shows three years of income and cash flow, two of balance sheet.
     need = min(len(fl), max(1, math.ceil(years / 2)), 5)
     filings = list(fl.head(need))

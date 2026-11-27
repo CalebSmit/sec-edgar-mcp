@@ -51,7 +51,7 @@ def compare(ticker: str, section: str = "1A", form: str = "10-K", which: str | N
     key = SECTIONS.get(section.lower().replace("item", "").strip(), "Item " + section.upper().replace("ITEM", "").strip())
     c = tools.company(ticker)
     new_f = research.pick_filing(c, form, which)
-    fl = c.get_filings(form=form)
+    fl = c.get_filings(form=form, amendments=form.endswith("/A"))
     older = [f for f in fl.head(60) if str(f.filing_date) < str(new_f.filing_date)]
     if not older:
         raise UserError(f"{c.name} has no {form} before the one filed {new_f.filing_date}.")

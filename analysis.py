@@ -159,12 +159,15 @@ def da_line(df, col) -> tuple[float | None, str]:
         if r.get("standard_concept") == "DepreciationAmortizationCF" and is_num(r.get(col)) and \
                 re.search(r"(?i)deprec", str(r.get("label")) + str(r["concept"])):
             return abs(r[col]), str(r.get("label"))
-    if amort:
-        return abs(sum(v for v, _ in amort)), " + ".join(lab for _, lab in amort) + " (amortization only: no depreciation line found)"
-    for _, r in df.iterrows():
-        lab = str(r.get("label", ""))
+    for _, r in df.iterrows():      # a line labelled with both words, before settling for amortization alone
+        lab = str(r.get("label", ""))   # (Northwest Pipe's D&A came out as its intangibles amortization only)
         if re.search(r"depreciation", lab, re.I) and re.search(r"amorti", lab, re.I) and is_num(r.get(col)):
             return abs(r[col]), lab
+    deps = [(r[col], str(r.get("label"))) for _, r in df.iterrows()
+            if re.search(r"(?i)^depreciation", str(r.get("label", ""))) and is_num(r.get(col))]
+    if deps or amort:
+        parts = deps + amort
+        return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts) + ("" if deps else " (amortization only: no depreciation line found)")
     return None, ""
 
 
@@ -208,7 +211,8 @@ def balance_lines(df, col) -> dict:
                  if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and r.get(col) > 0
                  and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
                                r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
-                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|lease|capitalized|liabilit|other", str(r["concept"]))
+                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|lease|capitalized|liabilit|other|floorplan|floor_plan", str(r["concept"]))
+                 and not re.search(r"(?i)floor ?plan", str(r.get("label", "")))     # dealers' inventory financing (Titan Machinery): working capital
                  and not str(r.get("label", "")).lower().startswith("total")]
         # (FedEx's "Total other long-term liabilities" was taken for debt and doubled its debt to $50.8B)
         if extra:
@@ -381,7 +385,7 @@ def _forms(c, forms=("10-K", "10-Q", "20-F", "40-F"), as_of: str | None = None):
     before that date: what was known or knowable at a valuation date."""
     out = []
     for form in forms:
-        fl = c.get_filings(form=form)
+        fl = c.get_filings(form=form, amendments=False)      # a 10-K/A often has no statements (Part III only)
         if fl is not None and len(fl):
             items = list(fl.head(60 if as_of else 12))
             if as_of:

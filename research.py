@@ -32,10 +32,10 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
         if f is None:
             raise UserError(f"No filing with accession number {w}.")
         return f
-    fl = c.get_filings(form=form.upper().strip())
+    fl = c.get_filings(form=form.upper().strip(), amendments=form.upper().strip().endswith("/A"))
     if (fl is None or not len(fl)) and form.upper().strip() in tools.ANNUAL:
         alt = tools.annual_forms(c)          # a foreign filer's annual report is a 20-F or 40-F
-        fl = c.get_filings(form=alt[0]) if alt else fl
+        fl = c.get_filings(form=alt[0], amendments=False) if alt else fl
     if fl is None or not len(fl):
         raise UserError(f"{c.name} has no {form} on EDGAR.")
     items = list(fl.head(60))
@@ -127,7 +127,7 @@ def newest_periodic(c):
     """The newest 10-K, 10-Q, 20-F or 40-F: what "the latest filing" means when no form is named."""
     cands = []
     for fm in ("10-K", "10-Q", "20-F", "40-F"):
-        fl = c.get_filings(form=fm)
+        fl = c.get_filings(form=fm, amendments=False)
         if fl is not None and len(fl):
             cands.append(fl.latest())
     if not cands:
