@@ -241,6 +241,18 @@ class FactHistory(unittest.TestCase):
         self.assertEqual(research._fmt(2.5e9, "iso4217:CAD"), "2,500.0M CAD")
 
 
+class NetIncome(unittest.TestCase):
+    def test_pretax_tagged_as_net_income_is_not_taken(self):
+        # Intuit: pretax income is tagged IncomeLossAttributableToParent, which maps to NetIncome too
+        inc = frame(["Y"], [("us-gaap_Revenues", "Revenue", "Revenue", [21400.0]),
+                            ("us-gaap_IncomeLossAttributableToParent", "Income before taxes", "NetIncome", [6017.0]),
+                            ("us-gaap_IncomeTaxExpenseBenefit", "Income taxes", "IncomeTaxes", [1451.0]),
+                            ("us-gaap_NetIncomeLoss", "Net income", "NetIncome", [4566.0])])
+        L = analysis.income_lines(inc, "Y")
+        self.assertEqual(L["net_income"], 4566.0)
+        self.assertEqual(L["pretax"], 6017.0)       # rebuilt as net income + tax
+
+
 class ForeignFilers(unittest.TestCase):
     def test_ifrs_da_and_cash_and_borrowings(self):
         cf_ = frame(["Y"], [("ifrs-full_AdjustmentsForDepreciationAndAmortisationExpense", "Depreciation and amortization",
