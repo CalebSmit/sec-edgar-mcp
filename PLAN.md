@@ -108,3 +108,13 @@ and a test.
   with their segment heading, Deere's MD&A found through its caption. Next: container test, `multiples`
   (EV/revenue, EV/EBITDA, P/E, P/B with medians and quartiles: the GPC table itself), edge cases
   (share classes, recent IPOs, fiscal-year changes), a fresh-eyes analyst review.
+- 15:05 multiples (live Excel formulas, checked by recalculating in Excel), CNH's unmapped debt line, share
+  classes (Berkshire flagged), parsing two filings at a time, item text cached on disk (profile 11 s -> 2 s).
+- 15:10 Container test passes 9 of 9 behind a TLS-intercepting proxy (lower-case https_proxy, CA in
+  REQUESTS_CA_BUNDLE). Margins for four companies cold: 130 s, about 1 GB peak.
+- 15:12 --as-of valuation dates (known or knowable).
+- 15:17 First analyst review (pumps comp set) found: FLS and XYL D&A missing depreciation (my IFRS rule
+  regressed them), a loss labelled a gain, ev silently replacing single prices with Yahoo's, a negative tax
+  rate, stale 10-K notes. All fixed and checked live.
+- 15:25 Quarterly trend (Q4 derived; four quarters add up to the bridge's LTM). Broad sweep over 48
+  companies running; second review (software and consumer, ad hoc questions) running.

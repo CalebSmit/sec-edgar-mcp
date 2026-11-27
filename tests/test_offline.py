@@ -348,6 +348,50 @@ class Multiples(unittest.TestCase):
         self.assertEqual((analysis.an("insurer"), analysis.an("bank")), ("an insurer", "a bank"))
 
 
+import quarters  # noqa: E402
+
+
+class Quarters(unittest.TestCase):
+    def test_q4_is_derived_and_da_comes_from_ytd_differences(self):
+        def inc(cols, rev, ebit):
+            return frame(cols, [("us-gaap_Revenues", "Revenue", "Revenue", rev), ("us-gaap_OperatingIncomeLoss", "EBIT", "OperatingIncomeLoss", ebit)])
+
+        def cf(cols, da):
+            return frame(cols, [("us-gaap_DepreciationDepletionAndAmortization", "D&A", "DepreciationExpense", da)])
+
+        class F:
+            def __init__(self, form, filed, acc):
+                self.form, self.filing_date, self.accession_no, self.homepage_url, self.report_date = form, filed, acc, "u", filed
+        q2, q1, k = F("10-Q", "2026-07-30", "q2"), F("10-Q", "2026-04-30", "q1"), F("10-K", "2026-02-20", "k")
+        q3prev = F("10-Q", "2025-10-30", "q3p")
+        st = {
+            "q2": {"inc": inc(["2026-06-30 (Q2)", "2025-06-30 (Q2)", "2026-06-30 (YTD)", "2025-06-30 (YTD)"], [110, 100, 210, 190], [11, 10, 20, 18]),
+                   "cf": cf(["2026-06-30 (YTD)", "2025-06-30 (YTD)"], [8, 7])},
+            "q1": {"inc": inc(["2026-03-31 (Q1)", "2025-03-31 (Q1)"], [100, 90], [9, 8]), "cf": cf(["2026-03-31 (Q1)", "2025-03-31 (Q1)"], [4, 3])},
+            "k": {"inc": inc(["2025-12-31 (FY)", "2024-12-31 (FY)"], [400, 380], [40, 36]), "cf": cf(["2025-12-31 (FY)", "2024-12-31 (FY)"], [16, 14])},
+            "q3p": {"inc": inc(["2025-09-30 (Q3)", "2024-09-30 (Q3)", "2025-09-30 (YTD)", "2024-09-30 (YTD)"], [105, 99, 295, 280], [10, 9, 28, 26]),
+                    "cf": cf(["2025-09-30 (YTD)", "2024-09-30 (YTD)"], [11, 10])},
+        }
+        for v in st.values():
+            v["currency"] = "USD"
+
+        class C:
+            name = "TestCo"
+        old = (analysis.statements, analysis._forms, tools.company)
+        analysis.statements, analysis._forms, tools.company = (lambda f: st[f.accession_no]), (lambda c, **kw: [q2, q1, k, q3prev]), (lambda t: C())
+        try:
+            md = quarters.quarters("TST")
+        finally:
+            analysis.statements, analysis._forms, tools.company = old
+        rows = {tuple(c.strip() for c in l.strip("|").split("|")[:2]): l for l in md.splitlines() if l.startswith("| Q")}
+        q4 = rows[("Q4 (derived)", "2025-12-31")]
+        self.assertIn("| 5.0% |", q4)                 # Q4 revenue 400 - 295 = 105, on Q4 2024's 380 - 280 = 100
+        self.assertTrue(q4.rstrip().endswith("16.2% |"))   # EBIT 40 - 28 = 12, D&A 16 - 11 = 5: 17 / 105
+        q2 = rows[("Q2", "2026-06-30")]
+        self.assertIn("| 10.0% |", q2)                # 110 on 100
+        self.assertTrue(q2.rstrip().endswith("13.6% |"))   # EBITDA = 11 + (YTD D&A 8 - Q1 4) = 15 on 110
+
+
 import screen  # noqa: E402
 
 
