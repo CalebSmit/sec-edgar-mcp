@@ -134,6 +134,24 @@ nothing stored, always current.
 4. Ask something like "Compare CAT, DE and AGCO as guideline companies." Claude
    runs the Skill, which installs edgartools and fetches from sec.gov.
 
+The Skill's commands (`scripts/sec.py`; SKILL.md tells Claude which to use for what):
+
+| Comp set | One company | Finding and reading |
+|---|---|---|
+| `screen` comparables by SIC code | `profile` business and risks | `search` a company |
+| `peers` side-by-side table | `financials` statements, YTD, LTM | `filings` any form, 8-K items named |
+| `margins` why EBITDA margin moved | `quarters` the last eight quarters | `read` any filing, item or exhibit |
+| `ev` why EV moved | `segments` segments and MD&A | `footnotes` keyword search in a filing |
+| `ratios` leverage, returns, working capital | `notes` notes to the statements | `fulltext` across all of EDGAR |
+| `multiples` the GPC table, live in Excel | `facts`, `history` any tagged figure | `changes` what is new this year |
+| `pack` all of it in one workbook | `owners` insiders and 5% holders | `section` any item by number |
+
+Tested in a clean `python:3.12-slim` container whose only way out is a TLS-intercepting proxy
+(`eval/sandbox_test.sh`): `pip install` about 2.5 minutes through the proxy, margins for four companies
+130 seconds cold with MD&A (about 1 GB of memory at peak), most other commands under 30 seconds. A
+second question about the same filings is much faster: statements and text are kept on disk for the
+rest of the conversation.
+
 Anthropic's own pages describe these settings:
 [using Skills](https://support.claude.com/en/articles/12512180-using-skills-in-claude),
 [provisioning Skills for an organization](https://support.claude.com/en/articles/13119606-provisioning-and-managing-skills-for-your-organization),

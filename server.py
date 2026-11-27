@@ -40,7 +40,8 @@ import tools  # noqa: E402
 INSTRUCTIONS = """Live SEC EDGAR data for guideline public company (GPC) valuation work: why EBITDA margins and enterprise values
 moved across a comp set, company lookup, 10-K business and risk text, as-reported financial statements with 10-Q year-to-date and LTM, segments and MD&A, keyword search of a
 filing (for EBITDA add-backs and normalization), a side-by-side peer table, candidate comparables by SIC code, ratios,
-insiders and 5% holders, and what changed in risk factors or MD&A year over year. Foreign filers (20-F, 40-F) are covered, in
+insiders and 5% holders, trading multiples with medians and quartiles, the last eight quarters, and what changed in risk factors
+or MD&A year over year. Pass as_of (a valuation date) to use only filings made public by then. Foreign filers (20-F, 40-F) are covered, in
 their reporting currency. Each answer is fetched from sec.gov when
 asked and ends with a Source block (company, CIK, form, filing date, accession number, sec.gov URL). Cite that block when
 you use a figure, and never fill a figure the tools did not return. USD figures are in millions unless marked."""
