@@ -38,6 +38,7 @@ SAMPLE = [
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--as-of")
     ap.add_argument("tickers", nargs="*")
     a = ap.parse_args()
     tools.configure()
@@ -45,7 +46,7 @@ def main():
     leads = []
     for i in range(0, len(ts), a.batch):
         chunk = ts[i:i + a.batch]
-        md, data = analysis.ebitda_margin_bridge(chunk, include_mdna=False)
+        md, data = analysis.ebitda_margin_bridge(chunk, include_mdna=False, as_of=a.as_of)
         for line in md.splitlines():
             if line.startswith("- ") and ":" in line and line[2:].split(":")[0] in chunk:
                 leads.append(f"margins left out {line[2:200]}")
@@ -56,7 +57,7 @@ def main():
                 leads.append(f"{t}: EBITDA margin {m:.1%}")
             if re.search(r"D&A is only|no debt line|amortization only", d.get("notes", "")):
                 leads.append(f"{t}: {d['notes'][:220]}")
-        rmd, _ = ratios.ratios(chunk, 2)
+        rmd, _ = ratios.ratios(chunk, 2, a.as_of)
         for line in rmd.splitlines():
             if line.startswith("- ") and line[2:].split(":")[0] in chunk:
                 leads.append(f"ratios left out {line[2:200]}")

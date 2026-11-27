@@ -82,7 +82,8 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         ni = L.get("net_income_cont") if is_num(L.get("net_income_cont")) else L.get("net_income")
         dens = {"revenue": L.get("revenue"), "ebitda": L.get("ebitda"), "ebit": L.get("ebit"), "net_income": ni,
                 "equity": B.get("equity")}
-        row = [t + (f" ({cur})" if cur != "USD" else ""), s["basis"].replace(" ended ", " "), f"{float(p):,.2f}", money(mcap), money(ev)]
+        row = [t + (f" ({cur})" if cur != "USD" else ""), s["basis"].replace(" ended ", " "), f"{float(p):,.2f}", money(mcap), money(ev),
+               money(L.get("revenue")), money(L.get("ebitda"))]
         rec = {"ticker": t, "company": c.name, "currency": cur, "basis": s["basis"], "price": float(p), "price_source": psrc,
                "shares": s["shares"], "market_cap": mcap, "ev": ev, "ltm_revenue": dens["revenue"], "ltm_ebitda": dens["ebitda"],
                "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"],
@@ -107,10 +108,10 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
     stats = []
     for lab, fn in (("High", max), ("75th percentile", lambda v: _q(v, 0.75)), ("Median", statistics.median),
                     ("Mean", statistics.fmean), ("25th percentile", lambda v: _q(v, 0.25)), ("Low", min)):
-        stats.append([f"**{lab}**", "", "", "", ""] + [f"{fn(vals[m]):.1f}x" if vals[m] else "" for m, _, _ in METRICS])
-    head = ["Ticker", "Latest period", "Price", "Market cap ($M)", "EV ($M)"] + [m for m, _, _ in METRICS]
+        stats.append([f"**{lab}**", "", "", "", "", "", ""] + [f"{fn(vals[m]):.1f}x" if vals[m] else "" for m, _, _ in METRICS])
+    head = ["Ticker", "Latest period", "Price", "Market cap ($M)", "EV ($M)", "Revenue ($M)", "EBITDA ($M)"] + [m for m, _, _ in METRICS]
     out = [f"## Trading multiples, prices as of {on.isoformat()}" + (f"; filings made public by {as_of}" if as_of else ""), "",
-           md_table(head, rows + ([["", "", "", "", ""] + [""] * len(METRICS)] + stats if rows else [])), "",
+           md_table(head, rows + ([[""] * 7 + [""] * len(METRICS)] + stats if rows else [])), "",
            f"_Statistics over {len(rows)} companies, n/m excluded (negative or zero earnings or book value). EV = price x "
            "cover-page shares + debt + preferred + noncontrolling interest - cash, at the latest balance sheet; LTM figures "
            "as in the margin bridge (EBITDA = operating income + D&A, unadjusted). Market cap and EV are in each company's "

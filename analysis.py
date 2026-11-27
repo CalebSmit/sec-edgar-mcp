@@ -436,7 +436,7 @@ def snapshot(c, f, all_filings) -> dict:
     if not is_num(lines.get("gross_profit")) and is_num(lines.get("revenue")) and is_num(lines.get("cogs")):
         lines["gross_profit"] = lines["revenue"] - lines["cogs"]
     lines["ebitda"] = lines["ebit"] + lines["da"] if is_num(lines.get("ebit")) and is_num(lines.get("da")) else None
-    if is_num(lines.get("da")) and is_num(lines.get("revenue")) and lines["revenue"] > 0 and lines["da"] / lines["revenue"] < 0.01:
+    if is_num(lines.get("da")) and is_num(lines.get("revenue")) and lines["revenue"] > 0 and lines["da"] / lines["revenue"] < 0.006:
         notes.append(f"D&A is only {lines['da'] / lines['revenue']:.1%} of revenue: check the cash flow statement before using EBITDA")
     bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
     shares, shares_date = st["shares"], st["shares_date"]
@@ -648,7 +648,7 @@ def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
             # A short line without a full stop is a heading: often the segment the next paragraphs are about
             # ("Production & Precision Agriculture"). Deere's "Operating profit decreased..." meant nothing
             # without it.
-            if 3 <= len(para) <= 70 and not para.endswith(".") and re.search(r"[A-Za-z]{3}", para) \
+            if 3 <= len(para) <= 70 and para[:1].isupper() and not para.endswith(".") and re.search(r"[A-Za-z]{3}", para) \
                     and not re.search(r"(?i)months ended|in millions|^\(?\$|^page|^table of contents", para):
                 heading = para.strip(" :")
             continue
