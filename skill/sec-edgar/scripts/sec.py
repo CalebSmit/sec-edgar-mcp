@@ -10,6 +10,10 @@
     python sec.py section CAT 7A [--form 10-K] [--offset 0]
     python sec.py margins CAT DE CNH AGCO [--no-mdna] [--xlsx comps.xlsx]
     python sec.py ev CAT DE AGCO [--prices CAT=561.31:573.73,DE=...] [--as-of 2026-11-27] [--xlsx comps.xlsx]
+    python sec.py ratios CAT DE AGCO [--years 3] [--xlsx ratios.xlsx]
+    python sec.py screen --like CAT [--sic 3523,3531] [--min-revenue 500] [--max-revenue 20000]
+    python sec.py owners OSK [--days 365]
+    python sec.py changes OSK 1A [--form 10-K] [--which 2025]
 
 Prints Markdown. The SEC contact line comes from SEC_EDGAR_USER_AGENT, or
 else from user_agent.txt next to this file (written when the Skill zip is
@@ -50,14 +54,21 @@ def main() -> int:
     p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
     p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12)
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
+    p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40)
+    p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx")
+    p = sub.add_parser("owners"); p.add_argument("ticker"); p.add_argument("--days", type=int, default=365); p.add_argument("--max-filings", type=int, default=80)
+    p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
     try:
         tools.configure()
-        if a.cmd in ("margins", "ev"):
+        if a.cmd in ("margins", "ev", "ratios"):
             import analysis
-            if a.cmd == "margins":
+            if a.cmd == "ratios":
+                import ratios
+                out, data = ratios.ratios(a.tickers, a.years)
+            elif a.cmd == "margins":
                 out, data = analysis.ebitda_margin_bridge(a.tickers, not a.no_mdna)
             else:
                 prices = {}
@@ -67,7 +78,7 @@ def main() -> int:
                     prices[t.strip().upper()] = [float(now_), float(then_)]
                 out, data = analysis.ev_bridge(a.tickers, prices, a.as_of)
             if a.xlsx:
-                analysis.to_xlsx(a.xlsx, {"EBITDA margin bridge" if a.cmd == "margins" else "EV bridge": data})
+                analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios"}[a.cmd]: data})
                 out += f"\n\nSpreadsheet written: {a.xlsx}"
             sys.stdout.reconfigure(encoding="utf-8")
             print(out)
@@ -85,6 +96,9 @@ def main() -> int:
             "fulltext": lambda: __import__("research").search_edgar(a.query, [t for t in a.tickers.split(",") if t] or None,
                                                                     [x for x in a.forms.split(",") if x] or None, a.start, a.end, a.limit),
             "peers": lambda: tools.compare_gpc_peers(a.tickers),
+            "screen": lambda: __import__("screen").find_peers(a.sic, a.like, a.min_revenue, a.max_revenue, a.year, True, a.limit),
+            "owners": lambda: __import__("owners").ownership(a.ticker, a.days, a.max_filings),
+            "changes": lambda: __import__("changes").compare(a.ticker, a.section, a.form, a.which, a.max),
             "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit),
             "section": lambda: tools.get_filing_section(a.ticker, a.item, a.form, a.offset, a.max_chars),
         }[a.cmd]()
@@ -95,7 +109,7 @@ def main() -> int:
         msg = str(e)
         if "403" in msg or "ConnectError" in type(e).__name__ or "Forbidden" in msg or "resolve" in msg.lower():
             print("Could not reach sec.gov from this sandbox. A Claude.ai Owner must allow these domains under "
-                  "Organization settings > Capabilities > network egress: www.sec.gov, data.sec.gov. "
+                  "Organization settings > Capabilities > network egress: www.sec.gov, data.sec.gov, efts.sec.gov. "
                   f"(Error: {type(e).__name__}: {msg[:300]})")
         else:
             print(f"Error: {type(e).__name__}: {msg[:500]}")

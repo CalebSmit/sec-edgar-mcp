@@ -23,6 +23,29 @@ from datetime import date
 # analysts use the server at the same time.
 os.environ.setdefault("EDGAR_RATE_LIMIT_PER_SEC", os.environ.get("SEC_RATE_LIMIT_PER_SEC", "8"))
 
+
+def _proxy_env() -> None:
+    """Sandboxes reach the internet through a proxy, often one that re-signs TLS with its own CA.
+
+    edgartools' HTTP layer reads only the upper-case HTTPS_PROXY, and trusts only SSL_CERT_FILE or
+    SSL_CERT_DIR (never REQUESTS_CA_BUNDLE or certifi). Sandboxes commonly set https_proxy in lower case
+    and the CA as REQUESTS_CA_BUNDLE, which would leave every SEC request failing. Map them over.
+    """
+    if not os.environ.get("HTTPS_PROXY"):
+        for k in ("https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"):
+            if os.environ.get(k):
+                os.environ["HTTPS_PROXY"] = os.environ[k]
+                break
+    if not os.environ.get("SSL_CERT_FILE") and not os.environ.get("SSL_CERT_DIR"):
+        for k in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"):
+            p = os.environ.get(k)
+            if p and os.path.isfile(p):
+                os.environ["SSL_CERT_FILE"] = p
+                break
+
+
+_proxy_env()
+
 import pandas as pd  # noqa: E402
 from edgar import Company, find_company, set_identity  # noqa: E402
 
@@ -79,13 +102,139 @@ def company(ident: str) -> Company:
     return c
 
 
+# A foreign private issuer files its annual report on 20-F (or 40-F from Canada) instead of a 10-K.
+# Asking for "10-K" means "the annual report", so those are used when there is no 10-K. Before this,
+# SAP and Canadian Natural Resources failed every tool with "has no 10-K".
+ANNUAL = ("10-K", "20-F", "40-F")
+
+
+def annual_forms(c: Company) -> list[str]:
+    """The annual form(s) this company files, 10-K first."""
+    out = []
+    for form in ANNUAL:
+        fl = c.get_filings(form=form)
+        if fl is not None and len(fl):
+            out.append(form)
+    return out
+
+
 def latest_filing(c: Company, form: str):
     form = form.upper().strip()
     filings = c.get_filings(form=form)
     f = filings.latest() if filings is not None and len(filings) else None
+    if f is None and form in ANNUAL:
+        for alt in ANNUAL:
+            fl = c.get_filings(form=alt) if alt != form else None
+            if fl is not None and len(fl):
+                return fl.latest()
+    if f is None and form == "10-Q" and any(x != "10-K" for x in annual_forms(c)):
+        raise UserError(f"{c.name} is a foreign filer: it files no 10-Q (interim reports go on 6-K, usually untagged). "
+                        f"Use its annual report ({', '.join(annual_forms(c))}).")
     if f is None:
         raise UserError(f"{c.name} has no {form} on EDGAR.")
     return f
+
+
+def currency_of(xb) -> str:
+    """The reporting currency from the XBRL units of the revenue or assets facts (USD if unclear)."""
+    from collections import Counter
+    seen = Counter()
+    for concept in ("Revenue", "Revenues", "Assets", "RevenueFromContractWithCustomerExcludingAssessedTax"):
+        try:
+            facts = xb.facts.query().by_concept(concept).execute()
+        except Exception:
+            continue
+        for x in facts[:50]:
+            m = re.search(r"(?:iso4217[:_]|Unit_Standard_|^)([A-Z]{3})(?![a-z])", str(x.get("unit_ref") or ""))
+            if m:
+                seen[m.group(1)] += 1
+        if seen:
+            break
+    return seen.most_common(1)[0][0] if seen else "USD"
+
+
+# ---------- reading one item of a filing ----------
+ITEM_HEAD = re.compile(r"(?im)^[ \t]*(?:part\s+[iv]+\s*[,.\-\u2013\u2014]?\s*)?item[ \t]*(\d{1,2}[a-d]?)\b[ \t]*[.:\-\u2013\u2014]?")
+# what an item is called in each annual form: business, risk factors, MD&A
+ITEM_KEYS = {
+    "business": {"10-K": "Item 1", "20-F": "Item 4", "40-F": "Description Of The Business"},
+    "risk": {"10-K": "Item 1A", "20-F": "Item 3", "40-F": "Risk Factors"},
+    "mdna": {"10-K": "Item 7", "10-Q": "Item 2", "20-F": "Item 5"},
+}
+
+
+def _by_heading(text: str, num: str) -> str:
+    """The longest stretch of text from an "Item <num>" heading to the next item heading. The table of
+    contents has the same headings with a page number between, so the longest stretch is the item."""
+    heads = [(m.start(), m.group(1).upper()) for m in ITEM_HEAD.finditer(text)]
+    best = ""
+    for i, (pos, n) in enumerate(heads):
+        if n == num.upper():
+            end = heads[i + 1][0] if i + 1 < len(heads) else len(text)
+            if end - pos > len(best):
+                best = text[pos:end]
+    return best
+
+
+def _by_caption(text: str, caption: str) -> str:
+    """Text under a caption, for 10-Ks whose item only says 'See the information under the caption
+    "Management's Discussion and Analysis"' (Deere). The longest run after any occurrence, to the next
+    item heading or 150,000 characters."""
+    esc = re.escape(caption).replace("\\ ", "\\s+")
+    pat = re.compile(re.sub("['\u2019]", lambda m: "['\u2019]", esc), re.I)     # either apostrophe
+    heads = [m.start() for m in ITEM_HEAD.finditer(text)]
+    best = ""
+    for m in pat.finditer(text):
+        end = next((h for h in heads if h > m.end() + 200), len(text))
+        if end - m.start() > len(best):
+            best = text[m.start(): min(end, m.start() + 150000)]
+    return best
+
+
+def item_text(f, key: str, doc=None) -> str:
+    """An item's text: the parser's, else found by heading in the full text, else (for an item that points
+    to a caption elsewhere in the document) the text under that caption."""
+    doc = doc if doc is not None else parsed(f)
+    text = ""
+    for k in (key, f"Part I, {key}", f"Part II, {key}"):
+        try:
+            text = str(doc[k] or "")
+        except Exception:
+            text = ""
+        if text:
+            break
+    if len(text) < 2500:
+        m = re.search(r"(?i)(?:caption|heading|section)s?\s*[\"\u201c]([^\"\u201d]{8,120})[\"\u201d]", text)
+        full = None
+        if m or not text:
+            full = _cached("text:" + f.accession_no, lambda: clean_text(_filing_text(f)))
+        if m:
+            found = _by_caption(full, m.group(1))
+            if len(found) > len(text):
+                text = found
+        elif not text and key.lower().startswith("item"):
+            text = _by_heading(full, key.split()[-1])
+    return clean_text(text)
+
+
+def kind_of(f) -> str:
+    return "20-F" if f.form.startswith("20-F") else "40-F" if f.form.startswith("40-F") else "10-Q" if f.form.startswith("10-Q") else "10-K"
+
+
+def period(f) -> str:
+    """A filing's period of report, from the company's filing list when it has one.
+
+    edgartools' Filing.period_of_report reads the filing's full SGML submission (5-20 MB) to get the date,
+    and the filing list already carries it as report_date. Reading it for every candidate filing downloaded
+    whole filings back to 2017: a cold margin run on six companies took over ten minutes.
+    """
+    r = getattr(f, "report_date", None)
+    if r:
+        return str(r)[:10]
+    try:
+        return str(f.period_of_report or "")[:10]
+    except Exception:
+        return ""
 
 
 def parsed(f):
@@ -103,7 +252,7 @@ def source(c: Company, f=None, note: str = "") -> str:
              f"| Company | {c.name} |", f"| CIK | {c.cik} |", f"| Ticker | {ticker_of(c) or 'n/a'} |"]
     if f is not None:
         lines += [f"| Filing type | {f.form} |", f"| Filing date | {f.filing_date} |"]
-        por = getattr(f, "period_of_report", None)
+        por = period(f)
         if por:
             lines.append(f"| Period of report | {por} |")
         lines += [f"| Accession number | {f.accession_no} |", f"| URL | {f.homepage_url} |"]
@@ -210,19 +359,28 @@ def get_gpc_business_profile(ticker: str, max_chars: int = 15000, risk_offset: i
     f = latest_filing(c, "10-K")
     tk = parsed(f)
     half = max(2000, max_chars // 2)
-    business, bnote = window(getattr(tk, "business", "") or "", 0, half)
-    risks, rnote = window(getattr(tk, "risk_factors", "") or "", risk_offset, half)
+    kind = kind_of(f)
+    bkey, rkey = ITEM_KEYS["business"][kind], ITEM_KEYS["risk"][kind]
+    b_text = (getattr(tk, "business", "") or "") if kind == "10-K" else ""
+    r_text = (getattr(tk, "risk_factors", "") or "") if kind == "10-K" else ""
+    business, bnote = window(b_text if len(b_text) > 2500 else item_text(f, bkey, tk) or b_text, 0, half)
+    risks, rnote = window(r_text if len(r_text) > 2500 else item_text(f, rkey, tk) or r_text, risk_offset, half)
+    names = {"Item 1": "Item 1. Business", "Item 1A": "Item 1A. Risk Factors", "Item 4": "Item 4. Information on the Company",
+             "Item 3": "Item 3. Key Information (3.D is Risk Factors)"}
     out = [f"## {c.name}: business profile from the {f.form} filed {f.filing_date}", "",
            "Read for: products and services, end markets, customers and concentration, geography, competition.", "",
-           "### Item 1. Business", "", business or "_Item 1 could not be found in this filing._", "", bnote, "",
-           "### Item 1A. Risk Factors", "", risks or "_Item 1A could not be found in this filing._", "", rnote]
+           f"### {names.get(bkey, bkey)}", "", business or f"_{bkey} could not be found in this filing._", "", bnote, "",
+           f"### {names.get(rkey, rkey)}", "", risks or f"_{rkey} could not be found in this filing._", "", rnote]
+    if kind == "40-F" and not (business or risks):
+        out += ["", "_A 40-F usually carries the Annual Information Form as an exhibit (EX-99.1): read it with "
+                "read --form 40-F --section EX-99.1._"]
     return "\n".join(out) + source(c, f)
 
 
 PERIOD_COL = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
-def _as_reported(statements: list, years: int) -> str:
+def _as_reported(statements: list, years: int, currency: str = "USD") -> str:
     """One statement as the company presented it in its latest 10-K, older years filled from earlier 10-Ks.
 
     The latest filing sets the lines, their order, labels and indents. A year
@@ -270,7 +428,7 @@ def _as_reported(statements: list, years: int) -> str:
         rows.append([label] + [money(v, per_share=ps) for v in vals])
     # drop headings with nothing under them
     rows = [r for i, r in enumerate(rows) if not r[0].startswith("**") or (i + 1 < len(rows) and not rows[i + 1][0].startswith("**"))]
-    return md_table(["USD millions"] + [str(col)[:10] for col in cols], rows)
+    return md_table([f"{currency} millions"] + [str(col)[:10] for col in cols], rows)
 
 
 def _ytd(c: Company, years_note: list[str]) -> str:
@@ -283,7 +441,7 @@ def _ytd(c: Company, years_note: list[str]) -> str:
     if str(q.filing_date) <= str(k.filing_date):
         return f"\n\n_The latest 10-K ({k.filing_date}) is newer than the latest 10-Q, so the latest fiscal year is the LTM period._"
     tq, tk = parsed(q), parsed(k)
-    out = [f"\n\n### Year to date: {q.form} for the period ended {q.period_of_report} (filed {q.filing_date})", ""]
+    out = [f"\n\n### Year to date: {q.form} for the period ended {period(q)} (filed {q.filing_date})", ""]
     for name, getter in (("Income statement", "income_statement"), ("Cash flow statement", "cash_flow_statement")):
         try:
             qd = getattr(tq.financials, getter)().to_dataframe()
@@ -323,28 +481,37 @@ def _ytd(c: Company, years_note: list[str]) -> str:
 def get_financial_statements(ticker: str, years: int = 3) -> str:
     c = company(ticker)
     years = max(1, min(int(years or 3), 10))
-    fl = c.get_filings(form="10-K")
-    if fl is None or not len(fl):
-        raise UserError(f"{c.name} has no 10-K on EDGAR.")
+    forms = annual_forms(c)
+    if not forms:
+        raise UserError(f"{c.name} has no 10-K, 20-F or 40-F on EDGAR.")
+    fl = c.get_filings(form=forms[0])
     # A 10-K shows three years of income and cash flow, two of balance sheet.
     need = min(len(fl), max(1, math.ceil(years / 2)), 5)
     filings = list(fl.head(need))
     docs = [parsed(f) for f in filings]
+    try:
+        cur = currency_of(docs[0].financials.xb)
+    except Exception:
+        cur = "USD"
     out = [f"## {c.name}: financial statements, last {years} fiscal years as reported", "",
-           "From the company's own XBRL statements in its 10-Ks: the latest filing's lines and labels, earlier years from earlier "
-           "10-Ks where needed (the newest figure wins if a year was restated). USD millions except per-share figures. Columns "
-           "are fiscal years, labelled by the date they end.", ""]
+           f"From the company's own XBRL statements in its {forms[0]}s: the latest filing's lines and labels, earlier years from "
+           f"earlier filings where needed (the newest figure wins if a year was restated). **{cur} millions** except per-share "
+           "figures. Columns are fiscal years, labelled by the date they end.", ""]
     for name, getter in (("Income statement", "income_statement"), ("Balance sheet", "balance_sheet"),
                          ("Cash flow statement", "cash_flow_statement")):
         try:
             sts = [getattr(d.financials, getter)() for d in docs]
             sts = [x for x in sts if x is not None]
-            table = _as_reported(sts, years) if sts else "_Not available._"
+            table = _as_reported(sts, years, cur) if sts else "_Not available._"
         except Exception as e:   # one statement failing should not lose the other two
             table = f"_Could not build the {name.lower()}: {e}_"
         out += [f"### {name}", "", table, ""]
     used = "; ".join(f"{f.form} filed {f.filing_date} (accession {f.accession_no})" for f in filings[1:])
     note = f"Earlier years also from: {used}." if used else ""
+    if forms[0] != "10-K":
+        return "\n".join(out) + source(c, filings[0], note) + (
+            f"\n\n_{c.name} files {forms[0]} annual reports. Its interim reports (6-K) are usually not XBRL-tagged, so there is "
+            "no YTD or LTM here: the latest fiscal year is the latest tagged period._")
     return "\n".join(out) + source(c, filings[0], note) + _ytd(c, [])
 
 
@@ -411,8 +578,14 @@ def get_segment_and_mda(ticker: str, max_chars: int = 15000, offset: int = 0) ->
                 "need not add to the consolidated figure. Segment operating profit measures are company-defined; read the segment note._", ""]
     else:
         out += ["_No single-axis segment, geography or product facts were tagged in this filing's XBRL; see the MD&A text._", ""]
-    text, note = window(getattr(tk, "management_discussion", "") or "", offset, max_chars)
-    out += ["### Item 7. Management's Discussion and Analysis", "", text or "_Item 7 could not be found in this filing._", "", note]
+    kind = kind_of(f)
+    raw = (getattr(tk, "management_discussion", "") or "") if kind == "10-K" else ""
+    if len(raw) < 2500 and kind in ITEM_KEYS["mdna"]:
+        raw = item_text(f, ITEM_KEYS["mdna"][kind], tk) or raw
+    text, note = window(raw, offset, max_chars)
+    title = "Item 5. Operating and Financial Review" if kind == "20-F" else "Item 7. Management's Discussion and Analysis"
+    out += [f"### {title}", "", text or "_The MD&A could not be found in this filing" + (
+        " (a 40-F carries it as an exhibit, usually EX-99.2 or EX-99.3: use read --form 40-F)" if kind == "40-F" else "") + "._", "", note]
     return "\n".join(out) + source(c, f)
 
 
@@ -544,7 +717,7 @@ def list_filings(ticker: str, form: str = "10-K", limit: int = 10) -> str:
     if fl is None or not len(fl):
         raise UserError(f"{c.name} has no {form} filings on EDGAR.")
     limit = max(1, min(int(limit or 10), 50))
-    rows = [[f.form, str(f.filing_date), str(getattr(f, "period_of_report", "") or ""), f.accession_no, f.homepage_url]
+    rows = [[f.form, str(f.filing_date), str(period(f) or ""), f.accession_no, f.homepage_url]
             for f in list(fl.head(limit))]
     return f"## {c.name}: {form or 'all'} filings, newest first\n\n" + md_table(
         ["Form", "Filed", "Period", "Accession number", "URL"], rows) + source(c)
@@ -557,10 +730,7 @@ def get_filing_section(ticker: str, item: str, form: str = "10-K", offset: int =
     want = item.strip()
     if not want.lower().startswith("item"):
         want = "Item " + want
-    try:
-        text = doc[want]
-    except Exception:
-        text = None
+    text = item_text(f, want, doc)
     if not text:
         items = getattr(doc, "items", []) or []
         raise UserError(f"{want} was not found in {c.name}'s {f.form} filed {f.filing_date}. Items found: {', '.join(items) or 'none'}.")

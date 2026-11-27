@@ -227,6 +227,96 @@ class FactHistory(unittest.TestCase):
         self.assertNotIn("$10,700.0M", md)
         self.assertIn("$6,800.0M", md)           # the old tag's years are still there
 
+    def test_other_currencies_print_in_millions(self):
+        self.assertEqual(research._fmt(3.68e10, "EUR"), "36,800.0M EUR")       # was "3.68e+10 EUR"
+        self.assertEqual(research._fmt(2.5e9, "iso4217:CAD"), "2,500.0M CAD")
+
+
+class ForeignFilers(unittest.TestCase):
+    def test_ifrs_da_and_cash_and_borrowings(self):
+        cf_ = frame(["Y"], [("ifrs-full_AdjustmentsForDepreciationAndAmortisationExpense", "Depreciation and amortization",
+                             "DepreciationAmortizationCF", [1200.0])])
+        self.assertEqual(analysis.da_line(cf_, "Y")[0], 1200.0)
+        bs = frame(["2025-12-31"], [("ifrs-full_CashAndCashEquivalents", "Cash", "CashAndCashEquivalents", [8220.0]),
+                                    ("ifrs-full_CurrentFinancialLiabilities", "Financial liabilities", None, [2050.0]),
+                                    ("ifrs-full_NoncurrentFinancialLiabilities", "Financial liabilities", None, [6021.0])])
+        b = analysis.balance_lines(bs, "2025-12-31")
+        self.assertEqual((b["cash"], b["debt"]), (8220.0, 8071.0))
+        self.assertIn("may include leases", b["lines"]["Debt"][0])           # said, not hidden
+        bor = frame(["2025-12-31"], [("ifrs-full_NoncurrentBorrowings", "Borrowings", None, [500.0]),
+                                     ("ifrs-full_CurrentBorrowings", "Borrowings", None, [100.0]),
+                                     ("ifrs-full_NoncurrentFinancialLiabilities", "Financial liabilities", None, [9999.0])])
+        self.assertEqual(analysis.balance_lines(bor, "2025-12-31")["debt"], 600.0)    # borrowings preferred
+
+
+class ItemText(unittest.TestCase):
+    def test_the_item_not_the_table_of_contents(self):
+        text = ("Item 4. Information on the Company ..... 25\nItem 5. Operating Review ..... 60\n\n"
+                "Item 4. Information on the Company\n\nWe make software for " + "enterprises. " * 50 +
+                "\n\nItem 5. Operating and Financial Review\n\nRevenue rose.")
+        got = tools._by_heading(text, "4")
+        self.assertTrue(got.startswith("Item 4. Information"))
+        self.assertIn("software", got)
+        self.assertNotIn("Revenue rose", got)
+
+    def test_a_caption_reference_is_followed(self):
+        # Deere's Item 7 is one line pointing to a caption elsewhere in the 10-K
+        text = ("Item 7. MANAGEMENT’S DISCUSSION\n\nSee the information under the caption “Management’s Discussion "
+                "and Analysis.”\n\nItem 8. Financial statements\n\n" + "x " * 100 +
+                "\n\nMANAGEMENT'S DISCUSSION AND ANALYSIS\n\nNet sales rose 5% on price. " + "More detail. " * 40 +
+                "\n\nItem 15. Exhibits")
+        got = tools._by_caption(text, "Management’s Discussion and Analysis.")
+        self.assertIn("Net sales rose 5%", got)
+        self.assertNotIn("Exhibits", got)
+
+
+import changes  # noqa: E402
+
+
+class Changes(unittest.TestCase):
+    def test_a_page_break_does_not_split_a_paragraph(self):
+        text = ("Our business is cyclical and depends on construction spending, rental company financing and the "
+                "timing of fleet\n\nreplacement, which can change quickly and without warning to us or our customers.\n\n"
+                "Short heading\n\n" + "A separate risk about suppliers and the cost of steel and components. " * 3)
+        ps = changes._paras(text)
+        self.assertEqual(len(ps), 2)
+        self.assertIn("timing of fleet replacement", ps[0])
+
+
+import ratios  # noqa: E402
+
+
+class Ratios(unittest.TestCase):
+    def test_compute(self):
+        L = {"revenue": 1000.0, "cogs": 600.0, "gross_profit": None, "op_income": 150.0, "da": 50.0, "interest": 30.0,
+             "pretax": 120.0, "tax": 30.0, "net_income": 90.0, "cfo": 180.0, "capex": 60.0, "dividends": 20.0, "buybacks": -40.0, "sbc": 10.0}
+        B = {"debt": 400.0, "cash": 100.0, "equity": 500.0, "cur_assets": 300.0, "cur_liab": 200.0, "receivables": 100.0,
+             "inventory": 120.0, "payables": 60.0}
+        r = ratios.compute(L, B)
+        self.assertAlmostEqual(r["EBITDA margin"], 0.20)
+        self.assertAlmostEqual(r["Net debt / EBITDA"], 1.5)
+        self.assertAlmostEqual(r["ROIC (after tax)"], 150 * 0.75 / 800)
+        self.assertAlmostEqual(r["DIO (days)"], 120 / 600 * 365)
+        self.assertEqual(r["Dividends + net buybacks ($M)"], 60.0)
+        self.assertIsNone(ratios.compute(dict(L, op_income=-500.0, pretax=None), B)["Debt / EBITDA"])   # negative EBITDA: n/m
+
+
+import screen  # noqa: E402
+
+
+class Screen(unittest.TestCase):
+    def test_sic_feed_is_read(self):
+        feed = ('<?xml version="1.0" encoding="ISO-8859-1" ?><feed xmlns="http://www.w3.org/2005/Atom"><entry><content type="text/xml">'
+                '<company-info><cik>0000018230</cik><name>CATERPILLAR INC</name><sic>3531</sic><state>TX</state></company-info>'
+                '</content></entry></feed>')
+        old = screen._get_text
+        screen._get_text = lambda url: feed
+        try:
+            got = screen.companies_by_sic("3531")
+        finally:
+            screen._get_text = old
+        self.assertEqual(got, [{"cik": 18230, "name": "CATERPILLAR INC", "state": "TX", "sic": "3531"}])
+
 
 if __name__ == "__main__":
     unittest.main()

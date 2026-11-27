@@ -1,0 +1,98 @@
+# Seven-hour improvement plan
+
+Started 2026-11-27 13:50 CST; ends 20:50. The goal: by the end, an analyst can ask
+Claude.ai anything about a company or a comp set that its filings can answer, and get a
+right, sourced answer the first time, inside Claude.ai's sandbox.
+
+Rules for the whole run: no figure the filings did not give; every output keeps its
+Source block; no employer or client names anywhere in this repo; the SEC contact
+email lives only in `dist/` (gitignored); commit after each phase; tests pass before
+every commit. Update the log at the foot after each phase, so the plan survives a
+context reset.
+
+## Phase 1 (13:50-14:50): an evaluation set, and a baseline
+
+The rest of the run is measured against this.
+
+- `eval/questions.yaml`: about 40 real analyst questions, each with the command(s)
+  that should answer it and what a correct output must contain. Spread across
+  industries whose filings differ: industrials (CAT, DE), software (MSFT, CRM),
+  retail with 52/53-week years (WMT, TGT), banks with no COGS (JPM, USB), insurers
+  (TRV), REITs (O, PLD), utilities (XEL), a recent IPO, a spin-off, a company that
+  changed fiscal year, a foreign filer on 20-F (IFRS) and 40-F, small caps.
+- `eval/run.py`: runs every question through the CLI, records time, errors, blank
+  cells and output size; writes `eval/report.md`.
+- Baseline run. Every crash, blank and wrong-looking figure becomes a task for
+  Phase 2.
+
+## Phase 2 (14:50-16:20): make it right on every kind of company
+
+- Fix each failure from the baseline, worst first. Expected ones:
+  - banks and insurers: no gross margin; EBITDA is not meaningful; say so instead of blanks;
+  - REITs: FFO lines;
+  - 20-F/IFRS facts (ifrs-full taxonomy) in facts, history and statements;
+  - 52/53-week fiscal years and fiscal-year changes in LTM and "same period a year earlier";
+  - companies with no prior-year 10-Q;
+  - multiple share classes in the EV share count.
+- **Automated cross-check:** for every eval company, revenue, operating income and
+  net income from the statement path must match the companyfacts value for the same
+  period. Mismatches are bugs or are explained in the output.
+- An offline test for each fix (recorded fixtures, no network).
+
+## Phase 3 (16:20-17:20): run it the way Claude.ai will
+
+- A clean Linux container (podman, python:3.12-slim, no cache): install exactly as
+  SKILL.md says, unzip the built skill, run the eval from inside it.
+- Measure cold start, pip time, memory peak, per-command time; Claude.ai's code
+  tool has a per-command time limit, so any command over about 90 s gets a faster
+  path or a `--quick` mode.
+- Proxy: Claude.ai's egress goes through a proxy. Confirm edgartools and urllib honour
+  `HTTPS_PROXY` and a custom CA bundle (test through a local proxy in the
+  container). If they don't, patch it in `configure()`.
+- Read-only or temporary home directory: edgartools' cache path must fall back
+  to /tmp.
+- SEC throttling: when sec.gov answers 403/429 (shared IPs), the message names the
+  cause and the fix, and it retries with backoff.
+
+## Phase 4 (17:20-18:50): what analysts ask that it cannot yet answer
+
+In order of value for guideline-public-company work:
+
+1. **Find comparables** (`screen`): companies by SIC code and revenue range from
+   XBRL frames (`/api/xbrl/frames`), with FYE and latest filing. This is how a comp set is
+   built, and today it has to come from memory.
+2. **Ratios and trends** (`ratios`): leverage (debt/EBITDA), coverage, ROIC, working-capital
+   days, CapEx/D&A, revenue CAGR, 5-year and LTM, from the filed figures, with the
+   formula printed under the table.
+3. **Ownership and insiders** (`owners`): Form 4 insider buys and sells over 12 months,
+   13D/13G holders over 5%.
+4. **What changed** (`diff`): risk factors and MD&A of this year's 10-K against
+   last year's, added and removed paragraphs only.
+5. **Comp-set pack** (`pack`): one command, one Excel workbook: peers, margins
+   bridge, EV bridge (if prices are given), ratios, sources tab.
+6. **Saved comp sets**: `--set comps.txt` anywhere a ticker list goes.
+
+Each one gets the MCP tool, the CLI subcommand, a SKILL.md row, an eval question
+and a test.
+
+## Phase 5 (18:50-19:50): output an analyst trusts
+
+- Excel: number formats, frozen headers, a Sources sheet with links, one sheet per
+  command; checked by opening it with openpyxl and by eye.
+- Token economy: outputs sized for a chat (defaults cut, `--full` for more), since
+  long outputs crowd Claude's context on a 10-company comp set.
+- Error messages: each says what to do next.
+- A fresh-eyes review by a subagent playing an analyst on a comp set it has
+  never seen, using only SKILL.md and the CLI; fix what confuses it.
+
+## Phase 6 (19:50-20:50): finish
+
+- Full eval re-run (local and in the container); the report goes in `eval/report.md`.
+- README and SKILL.md current; SKILL.md stays under about 250 lines.
+- Build `dist/sec-edgar.zip`, unzip-and-run test, scan for private names, commit, push.
+- A short summary for Caleb: what changed, the eval numbers before and after,
+  what is still unproven.
+
+## Log
+
+- 13:50 Plan written.

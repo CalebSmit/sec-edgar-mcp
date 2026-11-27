@@ -39,7 +39,9 @@ import tools  # noqa: E402
 
 INSTRUCTIONS = """Live SEC EDGAR data for guideline public company (GPC) valuation work: why EBITDA margins and enterprise values
 moved across a comp set, company lookup, 10-K business and risk text, as-reported financial statements with 10-Q year-to-date and LTM, segments and MD&A, keyword search of a
-filing (for EBITDA add-backs and normalization), and a side-by-side peer table. Each answer is fetched from sec.gov when
+filing (for EBITDA add-backs and normalization), a side-by-side peer table, candidate comparables by SIC code, ratios,
+insiders and 5% holders, and what changed in risk factors or MD&A year over year. Foreign filers (20-F, 40-F) are covered, in
+their reporting currency. Each answer is fetched from sec.gov when
 asked and ends with a Source block (company, CIK, form, filing date, accession number, sec.gov URL). Cite that block when
 you use a figure, and never fill a figure the tools did not return. USD figures are in millions unless marked."""
 
@@ -198,6 +200,44 @@ async def search_edgar(query: str, tickers: list[str] | None = None, forms: list
     which=<accession number>."""
     import research
     return await _run(research.search_edgar, query, tickers, forms, start_date, end_date, limit)
+
+
+@mcp.tool(annotations=READ)
+async def find_comparable_companies(sic: str | None = None, like: str | None = None, min_revenue_m: float | None = None,
+                                    max_revenue_m: float | None = None, year: int | None = None, limit: int = 40) -> str:
+    """Candidate guideline companies: every listed SEC filer under one or more SIC codes ("3531" or "3523,3531"),
+    or under the subject's code (like="CAT"), with fiscal-year revenue and operating margin from XBRL frames,
+    filtered by revenue in USD millions. A starting list for building a comp set; read each business description."""
+    import screen
+    return await _run(screen.find_peers, sic, like, min_revenue_m, max_revenue_m, year, True, limit)
+
+
+@mcp.tool(annotations=READ)
+async def get_ratios(tickers: list[str], years: int = 3) -> str:
+    """Ratios and trends for a comp set from the filed statements: LTM and fiscal years of margins (gross, EBIT,
+    EBITDA, net, FCF), leverage (debt and net debt / EBITDA, debt / equity), EBIT / interest, ROIC, ROE, tax rate,
+    working-capital days (DSO, DIO, DPO), CapEx / revenue and / D&A, SBC, shareholder returns, revenue CAGR.
+    Formulas are printed with the table. Same lines as explain_ebitda_margin_change."""
+    import ratios
+    return await _run(lambda: ratios.ratios(tickers, years)[0])
+
+
+@mcp.tool(annotations=READ)
+async def get_ownership(ticker: str, days: int = 365, max_filings: int = 80) -> str:
+    """Insiders and 5% holders: open-market buys and sells from Form 4s over the last `days`, by insider, with the
+    10b5-1 flag (grants and exercises counted separately), and each holder's latest Schedule 13D or 13G stake."""
+    import owners
+    return await _run(owners.ownership, ticker, days, max_filings)
+
+
+@mcp.tool(annotations=READ)
+async def compare_filing_sections(ticker: str, section: str = "1A", form: str = "10-K", which: str | None = None,
+                                  max_items: int = 12) -> str:
+    """What changed in a section from the year before: new, rewritten (with the old wording) and removed
+    paragraphs. section: "1A" risk factors, "7" MD&A, "1" business, "3" legal proceedings, "7A" market risk.
+    form "10-Q" compares with the same quarter a year earlier. which: the later filing (default the latest)."""
+    import changes
+    return await _run(changes.compare, ticker, section, form, which, max_items)
 
 
 # ---------- HTTP: health check and auth ----------

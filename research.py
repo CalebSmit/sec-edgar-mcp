@@ -33,6 +33,9 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
             raise UserError(f"No filing with accession number {w}.")
         return f
     fl = c.get_filings(form=form.upper().strip())
+    if (fl is None or not len(fl)) and form.upper().strip() in tools.ANNUAL:
+        alt = tools.annual_forms(c)          # a foreign filer's annual report is a 20-F or 40-F
+        fl = c.get_filings(form=alt[0]) if alt else fl
     if fl is None or not len(fl):
         raise UserError(f"{c.name} has no {form} on EDGAR.")
     items = list(fl.head(60))
@@ -42,11 +45,11 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
         if len(items) < 2:
             raise UserError(f"{c.name} has only one {form}.")
         return items[1]
-    by_period = [f for f in items if str(f.period_of_report or "").startswith(w)]
+    by_period = [f for f in items if str(tools.period(f) or "").startswith(w)]
     by_filed = [f for f in items if str(f.filing_date).startswith(w)]
     hit = (by_period or by_filed)
     if not hit:
-        have = ", ".join(f"{f.period_of_report} (filed {f.filing_date})" for f in items[:8])
+        have = ", ".join(f"{tools.period(f)} (filed {f.filing_date})" for f in items[:8])
         raise UserError(f"No {form} of {c.name} for {w}. Recent ones: {have}.")
     return hit[0]
 
@@ -79,7 +82,7 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
         doc = tools.parsed(f)
     except Exception:
         doc = None
-    head = [f"## {c.name}: {f.form} filed {f.filing_date}" + (f" (period {f.period_of_report})" if f.period_of_report else ""), ""]
+    head = [f"## {c.name}: {f.form} filed {f.filing_date}" + (f" (period {tools.period(f)})" if tools.period(f) else ""), ""]
     head += _contents(f, doc) + [""]
     sec = (section or "").strip()
     text, label = "", "Document"
@@ -92,14 +95,8 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
             raise UserError(f"No exhibit {sec} in this filing. " + (" ".join(_contents(f, doc)) or "It has no exhibits."))
     elif sec and sec.lower() != "full":
         want = sec if sec.lower().startswith(("item", "part")) else "Item " + sec
-        for key in (want, f"Part I, {want}", f"Part II, {want}"):
-            try:
-                text = str(doc[key] or "") if doc is not None else ""
-            except Exception:
-                text = ""
-            if text:
-                label = key
-                break
+        text = tools.item_text(f, want, doc) if doc is not None else ""
+        label = want
         if not text:
             raise UserError(f"{want} not found. " + (" ".join(_contents(f, doc)) or "This form has no item structure; read it without a section."))
     else:
@@ -139,12 +136,21 @@ def get_notes(ticker: str, note: str | None = None, form: str = "10-K", which: s
 
 
 # ---------- tagged figures in one filing ----------
+CURRENCY_UNIT = re.compile(r"(?i)(?:iso4217[:_]|unit_standard_|^u_|^)(usd|eur|cad|gbp|jpy|chf|aud|cny|sek|nok|dkk|inr|brl|mxn|krw|hkd|twd|ils|zar|sgd)(?![a-z])")
+
+
 def _fmt(v, unit: str) -> str:
     u = (unit or "").lower()
     if not is_num(v):
         return str(v)
+    m = CURRENCY_UNIT.search(u)          # filings name units many ways: "usd", "iso4217:EUR", "Unit_Standard_EUR_x8f..."
+    if m and "shares" not in u and "per" not in u:
+        u = m.group(1).lower()
+        unit = u.upper()
     if u in ("usd", "iso4217:usd") and abs(v) >= 1e5:
         return f"${v / 1e6:,.1f}M"
+    if re.fullmatch(r"(iso4217:)?[a-z]{3}", u) and abs(v) >= 1e5:      # EUR, CAD, JPY... (SAP printed 3.68e+10 EUR)
+        return f"{v / 1e6:,.1f}M {unit.split(':')[-1].upper()}"
     if "pure" in u or u in ("percent",):
         return f"{v:.4g}" + (f" ({v * 100:.1f}%)" if abs(v) <= 1.5 else "")
     if "shares" in u and abs(v) >= 1e5:
@@ -183,8 +189,13 @@ def find_facts(ticker: str, keyword: str, form: str = "10-K", which: str | None 
         if k in seen:
             continue
         seen.add(k)
+        val = x.get("numeric_value") if is_num(x.get("numeric_value")) else x.get("value")
+        if not is_num(val):
+            # A text block is a whole note in HTML: Microsoft's "repurchase" answer was 98,000 characters of it.
+            txt = " ".join(re.sub(r"<[^>]+>", " ", str(val or "")).split())
+            val = (txt[:160] + " [...] (text block: read it with get_notes)") if len(txt) > 160 else txt
         rows.append([x.get("label") or x.get("concept"), str(x.get("concept")).split(":")[-1], per,
-                     _fmt(x.get("numeric_value") if is_num(x.get("numeric_value")) else x.get("value"), str(x.get("unit_ref") or "")), dims])
+                     _fmt(val, str(x.get("unit_ref") or "")) if is_num(val) else val, dims])
         if len(rows) >= max(1, min(int(limit or 40), 150)):
             break
     more = f" (first {len(rows)} shown)" if len(seen) < len(hits) or len(rows) >= limit else ""

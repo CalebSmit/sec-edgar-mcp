@@ -98,6 +98,9 @@ def da_line(df, col) -> tuple[float | None, str]:
     for _, r in df.iterrows():
         if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
             return abs(r[col]), str(r.get("label"))
+    for _, r in df.iterrows():      # IFRS filers: one combined D&A line under its own standard concept
+        if r.get("standard_concept") == "DepreciationAmortizationCF" and is_num(r.get(col)):
+            return abs(r[col]), str(r.get("label"))
     parts = [(r[col], str(r.get("label"))) for _, r in df.iterrows()
              if r.get("standard_concept") in ("DepreciationExpense", "AmortizationOfIntangibles") and is_num(r.get(col))]
     if parts:
@@ -123,6 +126,16 @@ def balance_lines(df, col) -> dict:
     lt_total = any(str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt" for _, r in df.iterrows())
     debt, dl = total(("ShortTermDebt", "LongTermDebt") if lt_total else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"))
     cash, cl = total(("CashAndMarketableSecurities",))
+    if cash is None:
+        cash, cl = total(("CashAndCashEquivalents",))
+    if debt is None:      # IFRS: borrowings, else financial liabilities (which can include leases and derivatives)
+        rows = [(r["concept"], r.get(col), str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col))]
+        bor = [x for x in rows if re.search(r"_(Current|Noncurrent|Shortterm|Longterm)?Borrowings$|_CurrentPortionOfLongtermBorrowings$", str(x[0]))]
+        fin = [x for x in rows if re.search(r"_(Current|Noncurrent)FinancialLiabilities$", str(x[0]))]
+        pick_ = bor or fin
+        if pick_:
+            debt = sum(v for _, v, _ in pick_)
+            dl = [lab + (" (IFRS financial liabilities: may include leases and derivatives)" if not bor else "") for _, _, lab in pick_]
     nci, nl = total(("MinorityInterestBalance", "TemporaryAndMezzanineFinancing"))
     pref, pl = total(("PreferredStock",))
     return {"debt": debt, "cash": cash, "nci": nci, "pref": pref,
@@ -151,12 +164,54 @@ _ST: OrderedDict = OrderedDict()
 _ST_LOCK = threading.Lock()
 
 
+# The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
+# on one comp set) skips the download and parse. Bump the version when what is extracted changes.
+STATEMENTS_VERSION = 3
+
+
+def _disk(key: str):
+    import os
+    from pathlib import Path
+    base = os.environ.get("SEC_CACHE_DIR") or os.path.join(os.environ.get("EDGAR_LOCAL_DATA_DIR") or
+                                                           os.path.join(os.path.expanduser("~"), ".edgar"), "mcp-statements")
+    try:
+        Path(base).mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return Path(base) / f"v{STATEMENTS_VERSION}-{key}.pkl"
+
+
 def statements(f) -> dict:
     key = f.accession_no
     with _ST_LOCK:
         if key in _ST:
             _ST.move_to_end(key)
             return _ST[key]
+    import pickle
+    path = _disk(key)
+    if path is not None and path.exists():
+        try:
+            with open(path, "rb") as fh:
+                out = pickle.load(fh)      # written by this module below, never a downloaded file
+            with _ST_LOCK:
+                _ST[key] = out
+            return out
+        except Exception:
+            pass
+    out = _extract(f)
+    if path is not None:
+        try:
+            tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+            with open(tmp, "wb") as fh:
+                pickle.dump(out, fh)
+            tmp.replace(path)
+        except Exception:
+            pass
+    return out
+
+
+def _extract(f) -> dict:
+    key = f.accession_no
     from edgar.financials import Financials
     xb = f.xbrl()
     if xb is None:
@@ -164,6 +219,7 @@ def statements(f) -> dict:
     fin = Financials(xb)
     out = {"inc": _frame(fin.income_statement()), "cf": _frame(fin.cash_flow_statement()), "bs": _frame(fin.balance_sheet())}
     out["shares"], out["shares_date"] = cover_shares(xb)
+    out["currency"] = tools.currency_of(xb)
     out["bs_shares"] = _std_any(out["bs"], ("SharesOutstanding",)) if out["bs"] is not None else None
     with _ST_LOCK:
         _ST[key] = out
@@ -182,7 +238,7 @@ def _std_any(df, names):
 
 
 # ---------- snapshots ----------
-def _forms(c, forms=("10-K", "10-Q")):
+def _forms(c, forms=("10-K", "10-Q", "20-F", "40-F")):
     out = []
     for form in forms:
         fl = c.get_filings(form=form)
@@ -195,7 +251,7 @@ def snapshot(c, f, all_filings) -> dict:
     st = statements(f)
     inc, cfs, bs = st["inc"], st["cf"], st["bs"]
     notes, used = [], [f]
-    if f.form.startswith("10-K"):
+    if f.form.startswith(tools.ANNUAL):
         icol, ccol = _col(inc, "FY")[0], _col(cfs, "FY")[0]
         lines = income_lines(inc, icol)
         is_rows = [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()]
@@ -205,7 +261,7 @@ def snapshot(c, f, all_filings) -> dict:
         lines["da"], da_lab = da_line(cfs, ccol)
         basis = f"FY ended {icol[:10]}"
     else:
-        k = next((x for x in all_filings if x.form.startswith("10-K") and str(x.filing_date) < str(f.filing_date)), None)
+        k = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(f.filing_date)), None)
         if k is None:
             raise UserError(f"{c.name}: no 10-K before the {f.form} of {f.filing_date}, so no LTM.")
         used.append(k)
@@ -241,7 +297,7 @@ def snapshot(c, f, all_filings) -> dict:
         cur_c, da_lab = da_line(cfs, qc[0])
         pri_c, _ = da_line(cfs, qc[1])
         lines["da"] = fy_c + cur_c - pri_c if all(is_num(v) for v in (fy_c, cur_c, pri_c)) else None
-        basis = f"LTM ended {str(f.period_of_report)[:10]}"
+        basis = f"LTM ended {str(tools.period(f))[:10]}"
     if da_lab and not re.fullmatch(r"(?i)depreciation,? (depletion )?and amortization", da_lab.strip()):
         notes.append(f'D&A = "{da_lab}"')
     # EBIT: operating income as reported; without one, pretax income + interest expense, and say so
@@ -262,23 +318,53 @@ def snapshot(c, f, all_filings) -> dict:
     bsh = st.get("bs_shares")
     if is_num(shares) and is_num(bsh) and bsh > 0 and not 0.5 < shares / bsh < 2:
         notes.append(f"cover-page shares ({shares:,.0f}) disagree with the balance sheet's ({bsh:,.0f}); the balance sheet's are used")
-        shares, shares_date = bsh, str(f.period_of_report)[:10]
-    return {"filing": f, "used": used, "basis": basis, "is_rows": is_rows, "between": between, "period_end": str(f.period_of_report)[:10], "lines": lines,
+        shares, shares_date = bsh, str(tools.period(f))[:10]
+    if st.get("currency", "USD") != "USD":
+        notes.append(f"figures in {st['currency']} millions")
+    return {"filing": f, "used": used, "currency": st.get("currency", "USD"), "basis": basis, "is_rows": is_rows, "between": between, "period_end": str(tools.period(f))[:10], "lines": lines,
             "bs": balance_lines(bs, bcol), "bs_date": str(bcol)[:10], "shares": shares, "shares_date": shares_date, "notes": notes}
 
 
-def pair(ticker: str) -> tuple:
+def financial_kind(c) -> str:
+    """'bank' or 'insurer' when EBITDA and EV/EBITDA mean little for the company (SIC 6000-6299 and 6311-6411), else ''.
+
+    For a bank, interest is the cost of its product, so EBIT and EBITDA are not operating measures; debt
+    (deposits, borrowings) is its raw material, so EV is not a value of the operations. Brokers and asset
+    managers (62xx) are included because their balance sheets carry client funding the same way.
+    """
+    try:
+        sic = int(str(c.sic or "0")[:4])
+    except ValueError:
+        return ""
+    if 6000 <= sic <= 6299:
+        return "bank"
+    if 6311 <= sic <= 6411:
+        return "insurer"
+    return ""
+
+
+FIN_ADVICE = {"bank": "use price / tangible book, P/E, ROE and ROA, the efficiency ratio and pre-provision net revenue instead "
+                      "(financials and history give the lines)",
+              "insurer": "use price / book, P/E, ROE, the combined ratio and book value growth instead (financials and facts "
+                         "give the lines)"}
+
+
+def pair(ticker: str, allow_financials: bool = False) -> tuple:
     """The latest snapshot and the one for the same fiscal period a year earlier."""
     c = tools.company(ticker)
+    kind = financial_kind(c)
+    if kind and not allow_financials:
+        raise UserError(f"{c.name} is a {kind} (SIC {c.sic}): EBITDA, EBITDA margin and EV / EBITDA are not meaningful for it; "
+                        + FIN_ADVICE[kind] + ".")
     fl = _forms(c)
     if not fl:
-        raise UserError(f"{c.name} has no 10-K or 10-Q on EDGAR.")
+        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR.")
     latest = fl[0]
-    end = datetime.fromisoformat(str(latest.period_of_report)[:10])
+    end = datetime.fromisoformat(str(tools.period(latest))[:10])
     target = end - timedelta(days=365)
-    prior = min((f for f in fl[1:] if f.period_of_report), key=lambda f: abs((datetime.fromisoformat(str(f.period_of_report)[:10]) - target).days),
+    prior = min((f for f in fl[1:] if tools.period(f)), key=lambda f: abs((datetime.fromisoformat(str(tools.period(f))[:10]) - target).days),
                 default=None)
-    if prior is None or abs((datetime.fromisoformat(str(prior.period_of_report)[:10]) - target).days) > 25:
+    if prior is None or abs((datetime.fromisoformat(str(tools.period(prior))[:10]) - target).days) > 25:
         raise UserError(f"{c.name}: no filing for the period a year before {end.date()}.")
     return c, snapshot(c, latest, fl), snapshot(c, prior, fl)
 
@@ -300,15 +386,10 @@ DIRECTION = re.compile(r"\b(increas|decreas|higher|lower|improv|declin|unfavorab
 
 
 def _mdna(f) -> str:
-    doc = parsed(f)
-    for key in (("Item 7",) if f.form.startswith("10-K") else ("Item 2", "Part I, Item 2")):
-        try:
-            text = str(doc[key] or "")
-        except Exception:
-            text = ""
-        if text:
-            return tools.clean_text(text)
-    return ""
+    # item_text follows a cross-reference: Deere's Item 7 is one line pointing to a caption, so its
+    # MD&A sentences were missing from the margin bridge.
+    key = tools.ITEM_KEYS["mdna"].get(tools.kind_of(f))
+    return tools.item_text(f, key) if key else ""
 
 
 def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
@@ -464,7 +545,8 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple
         g = rb / ra - 1 if is_num(ra) and is_num(rb) and ra else None
         parts = b.get("parts", {})
         top = max(parts.items(), key=lambda kv: abs(kv[1]))[0] if parts else ""
-        summary.append([t, now["basis"], tools.pct(g), money(prev["lines"].get("ebitda")), money(now["lines"].get("ebitda")),
+        tlab = t + (f" ({now['currency']})" if now.get("currency", "USD") != "USD" else "")
+        summary.append([tlab, now["basis"], tools.pct(g), money(prev["lines"].get("ebitda")), money(now["lines"].get("ebitda")),
                         tools.pct(ma["ebitda"]), tools.pct(mb["ebitda"]), bps(b.get("total")), top])
         cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
         bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
@@ -474,11 +556,12 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple
                      "ebitda_prior": prev["lines"].get("ebitda"), "ebitda_latest": now["lines"].get("ebitda"),
                      "ebitda_margin_prior": ma["ebitda"], "ebitda_margin_latest": mb["ebitda"], "change_bps": (b.get("total") or 0) * 1e4 if "total" in b else None,
                      **{f"bps_{k}": v * 1e4 for k, v in parts.items()}, "notes": "; ".join(notes)})
-        block = [f"### {t}: {c.name}", "",
+        block = [f"### {t}: {c.name}" + (f" (figures in {now['currency']} millions)" if now.get("currency", "USD") != "USD" else ""), "",
                  f"{prev['basis']} vs {now['basis']}" + (f". Notes: {'; '.join(notes)}." if notes else ""), ""]
         rows = []
-        for lab, key in (("Revenue ($M)", "revenue"), ("Gross profit ($M)", "gross_profit"), ("EBIT ($M)", "ebit"), ("D&A ($M)", "da"),
-                         ("EBITDA ($M)", "ebitda")):
+        cu = "$M" if now.get("currency", "USD") == "USD" else f"{now['currency']}M"
+        for lab, key in ((f"Revenue ({cu})", "revenue"), (f"Gross profit ({cu})", "gross_profit"), (f"EBIT ({cu})", "ebit"),
+                         (f"D&A ({cu})", "da"), (f"EBITDA ({cu})", "ebitda")):
             rows.append([lab, money(prev["lines"].get(key)), money(now["lines"].get(key)), ""])
         for lab, key in (("Gross margin", "gm"), ("SG&A % of revenue", "sga"), ("R&D % of revenue", "rnd"),
                          ("Other operating items % of revenue", "other"), ("EBIT margin", "ebit"), ("D&A % of revenue", "da"),
@@ -504,7 +587,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple
                     block += [f"> {x}" for x in sents] + [""]
         detail += block
         for f in {x.accession_no: x for x in now["used"] + prev["used"]}.values():
-            sources.append(f"| {t} | {f.form} | {f.filing_date} | {f.period_of_report} | {f.accession_no} | {f.homepage_url} |")
+            sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
     out = ["## EBITDA margin: latest twelve months vs the same period a year earlier", "",
            md_table(["Ticker", "Latest period", "Revenue growth", "EBITDA prior ($M)", "EBITDA latest ($M)", "Margin prior",
                      "Margin latest", "Change (bps)", "Biggest driver"], summary), "",
@@ -561,6 +644,11 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
             errors.append(f"- {t}: {r}")
             continue
         c, now, prev = r
+        cur = now.get("currency", "USD")
+        if cur != "USD" and t not in prices:
+            errors.append(f"- {t}: reports in {cur}. Pass its prices in {cur} per ordinary share (TICKER=now:year_ago); a US "
+                          "quote is often an ADR in USD, which may represent more or less than one share.")
+            continue
         if t in prices and len(prices[t]) == 2:
             p_now, p_prev = float(prices[t][0]), float(prices[t][1])
             d_now, d_prev, psrc = today.isoformat(), year_ago.isoformat(), "supplied"
@@ -621,7 +709,13 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
                 ["LTM EBITDA ($M)", money(a["ebitda"]), money(b["ebitda"])],
                 ["EV / LTM EBITDA", f"{a['mult']:.1f}x" if a["mult"] else "n/m", f"{b['mult']:.1f}x" if b["mult"] else "n/m"]]
         lines = now["bs"]["lines"]
-        detail += [f"### {t}: {c.name}", "", f"Balance sheet at {prev['bs_date']} and {now['bs_date']}; prices: {psrc}.", "",
+        warn = []
+        if now["bs"]["debt"] is None or prev["bs"]["debt"] is None:
+            warn.append("**No debt line was found on a balance sheet, so debt counts as zero there: check the balance sheet "
+                        "(financials) before using this EV.**")
+        if cur != "USD":
+            warn.append(f"Amounts in {cur} millions; prices as supplied, which must be {cur} per ordinary share.")
+        detail += [f"### {t}: {c.name}", ""] + [w + "\n" for w in warn] + [f"Balance sheet at {prev['bs_date']} and {now['bs_date']}; prices: {psrc}.", "",
                    md_table(["", "A year earlier", "Latest"], rows), "",
                    "Lines used (latest balance sheet): " + "; ".join(f"{k}: {', '.join(v) or 'none'}" for k, v in lines.items()), ""]
         ev_ = events(c)
@@ -631,7 +725,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
         if notes:
             detail += ["Notes: " + "; ".join(notes) + ".", ""]
         for f in {x.accession_no: x for x in [now["filing"], prev["filing"]]}.values():
-            sources.append(f"| {t} | {f.form} | {f.filing_date} | {f.period_of_report} | {f.accession_no} | {f.homepage_url} |")
+            sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
     out = ["## Enterprise value: latest vs a year earlier", "",
            "**What moved EV ($M; the effects add up to the change)**", "",
            md_table(["Ticker", "EV a year earlier", "EV latest", "Change", "Share price", "Share count", "Debt", "Cash", "NCI and preferred"], summary), "",

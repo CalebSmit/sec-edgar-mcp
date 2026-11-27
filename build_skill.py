@@ -34,7 +34,8 @@ def main() -> int:
         z.write(SKILL / "scripts" / "sec.py", "sec-edgar/scripts/sec.py")
         z.write(ROOT / "tools.py", "sec-edgar/scripts/tools.py")
         z.write(ROOT / "analysis.py", "sec-edgar/scripts/analysis.py")
-        z.write(ROOT / "research.py", "sec-edgar/scripts/research.py")
+        for mod in ("research.py", "screen.py", "ratios.py", "owners.py", "changes.py"):
+            z.write(ROOT / mod, f"sec-edgar/scripts/{mod}")
         z.writestr("sec-edgar/scripts/user_agent.txt", a.user_agent.strip() + "\n")
     print(f"{a.out}  ({a.out.stat().st_size / 1024:.0f} KB)")
     return 0

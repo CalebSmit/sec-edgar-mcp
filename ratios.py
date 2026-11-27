@@ -1,0 +1,231 @@
+"""Ratios and trends for one company or a comp set, from the filed statements.
+
+The lines come from each 10-K's own income statement, cash flow statement and
+balance sheet (analysis.statements, matched by standardized concept), the same
+path as the margin bridge, so the two never disagree. The SEC's pooled company
+facts were tried first and dropped: a company's facts can carry a tag for a
+narrower line than the statement shows (Caterpillar's cost of goods sold came
+out at 0.1% of revenue, so inventory days read 135,087).
+
+Fiscal years come from the latest 10-K and older ones as needed (each carries
+three years of income and cash flow, two balance sheets); a restated year takes
+the newest filing's figure. LTM = latest FY + current YTD - prior YTD from the
+latest 10-Q, with its balance sheet. Every formula is printed under the table.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+
+import analysis
+import tools
+from tools import UserError, is_num, md_table, money, pct
+
+
+def _cols(df, kind):
+    return [c for c in df.columns if str(c).endswith(f"({kind})")]
+
+
+def _inst_cols(df):
+    return [c for c in df.columns if tools.PERIOD_COL.match(str(c)) and "(" not in str(c)] or \
+           [c for c in df.columns if tools.PERIOD_COL.match(str(c))]
+
+
+def _std(df, col, *stds, biggest=True):
+    for s in stds:
+        v = analysis._std(df, col, s, biggest)
+        if is_num(v):
+            return v
+    return None
+
+
+def flow_lines(inc, cf, icol, ccol) -> dict:
+    L = analysis.income_lines(inc, icol)
+    cost = lambda v: abs(v) if is_num(v) else None
+    L["tax"] = _std(inc, icol, "IncomeTaxes")
+    L["net_income"] = _std(inc, icol, "NetIncomeToCommonShareholders", "NetIncome", "ProfitLoss", biggest=False)
+    if cf is not None and ccol is not None:
+        L["da"] = analysis.da_line(cf, ccol)[0]
+        L["cfo"] = _std(cf, ccol, "NetCashFromOperatingActivities")
+        L["capex"] = cost(_std(cf, ccol, "CapitalExpenses"))
+        L["dividends"] = cost(_std(cf, ccol, "CommonDividendsPaid"))
+        L["buybacks"] = _std(cf, ccol, "EquityExpenseIncome(BuybackIssued)")     # net of issuance; negative = cash out
+        L["sbc"] = _std(cf, ccol, "StockBasedCompensationCF")
+    return L
+
+
+def stock_lines(bs, col) -> dict:
+    b = analysis.balance_lines(bs, col)
+    return {"debt": b["debt"], "cash": b["cash"],
+            "equity": _std(bs, col, "AllEquityBalance", "AllEquityBalanceIncludingMinorityInterest"),
+            "assets": _std(bs, col, "Assets"), "cur_assets": _std(bs, col, "CurrentAssetsTotal"),
+            "cur_liab": _std(bs, col, "CurrentLiabilitiesTotal"), "receivables": _std(bs, col, "TradeReceivables"),
+            "inventory": _std(bs, col, "Inventories"), "payables": _std(bs, col, "TradePayables"),
+            "goodwill": _std(bs, col, "Goodwill")}
+
+
+def _ebit(L):
+    if is_num(L.get("op_income")):
+        return L["op_income"], ""
+    if is_num(L.get("pretax")) and is_num(L.get("interest")):
+        return L["pretax"] + L["interest"], "EBIT = pretax income + interest expense (no operating income line)"
+    return None, ""
+
+
+def _div(a, b):
+    return a / b if is_num(a) and is_num(b) and b != 0 else None
+
+
+def compute(L: dict, B: dict, days: float = 365.0) -> dict:
+    ebit, _ = _ebit(L)
+    gp = L.get("gross_profit") if is_num(L.get("gross_profit")) else (
+        L["revenue"] - L["cogs"] if is_num(L.get("revenue")) and is_num(L.get("cogs")) else None)
+    ebitda = ebit + L["da"] if is_num(ebit) and is_num(L.get("da")) else None
+    tax_rate = _div(L.get("tax"), L.get("pretax"))
+    nopat = ebit * (1 - min(max(tax_rate, 0.0), 0.5)) if is_num(ebit) and tax_rate is not None else None
+    debt, cash, eq = B.get("debt"), B.get("cash"), B.get("equity")
+    invested = debt + eq - (cash or 0) if is_num(debt) and is_num(eq) else None
+    fcf = L["cfo"] - L["capex"] if is_num(L.get("cfo")) and is_num(L.get("capex")) else None
+    ret = (L.get("dividends") or 0) + (-L["buybacks"] if is_num(L.get("buybacks")) and L["buybacks"] < 0 else 0)
+    per_day = lambda num, den: _div(num, den) * days if _div(num, den) is not None else None
+    return {
+        "Revenue ($M)": L.get("revenue"), "EBITDA ($M)": ebitda, "Free cash flow ($M)": fcf,
+        "Gross margin": _div(gp, L.get("revenue")), "EBIT margin": _div(ebit, L.get("revenue")),
+        "EBITDA margin": _div(ebitda, L.get("revenue")), "Net margin": _div(L.get("net_income"), L.get("revenue")),
+        "FCF margin": _div(fcf, L.get("revenue")),
+        "Debt ($M)": debt, "Cash ($M)": cash,
+        "Debt / EBITDA": _div(debt, ebitda) if is_num(ebitda) and ebitda > 0 else None,
+        "Net debt / EBITDA": _div(debt - (cash or 0), ebitda) if is_num(debt) and is_num(ebitda) and ebitda > 0 else None,
+        "EBIT / interest": _div(ebit, L.get("interest")),
+        "Debt / equity": _div(debt, eq) if is_num(eq) and eq > 0 else None,
+        "Current ratio": _div(B.get("cur_assets"), B.get("cur_liab")),
+        "ROIC (after tax)": _div(nopat, invested) if is_num(invested) and invested > 0 else None,
+        "ROE": _div(L.get("net_income"), eq) if is_num(eq) and eq > 0 else None,
+        "Effective tax rate": tax_rate,
+        "DSO (days)": per_day(B.get("receivables"), L.get("revenue")),
+        "DIO (days)": per_day(B.get("inventory"), L.get("cogs")),
+        "DPO (days)": per_day(B.get("payables"), L.get("cogs")),
+        "CapEx / revenue": _div(L.get("capex"), L.get("revenue")), "CapEx / D&A": _div(L.get("capex"), L.get("da")),
+        "SBC / revenue": _div(L.get("sbc"), L.get("revenue")),
+        "Dividends + net buybacks ($M)": ret if (L.get("dividends") is not None or L.get("buybacks") is not None) else None,
+    }
+
+
+KIND = {"Revenue ($M)": "m", "EBITDA ($M)": "m", "Free cash flow ($M)": "m", "Debt ($M)": "m", "Cash ($M)": "m",
+        "Dividends + net buybacks ($M)": "m", "Debt / EBITDA": "x", "Net debt / EBITDA": "x", "EBIT / interest": "x",
+        "Debt / equity": "x", "Current ratio": "x", "CapEx / D&A": "x", "DSO (days)": "d", "DIO (days)": "d", "DPO (days)": "d"}
+
+
+def fmt(k, v):
+    if v is None:
+        return ""
+    kind = KIND.get(k, "p")
+    return money(v) if kind == "m" else f"{v:.1f}x" if kind == "x" else f"{v:,.0f}" if kind == "d" else pct(v)
+
+
+def company_ratios(ticker: str, years: int = 3) -> dict:
+    c = tools.company(ticker)
+    fl = analysis._forms(c)
+    tenks = [f for f in fl if f.form.startswith(tools.ANNUAL)]
+    if not tenks:
+        raise UserError(f"{c.name} has no 10-K, 20-F or 40-F on EDGAR.")
+    flows, stocks, used, notes = {}, {}, [], set()
+    for k in tenks[:4]:
+        st = analysis.statements(k)
+        inc, cf, bs = st["inc"], st["cf"], st["bs"]
+        new = False
+        for col in _cols(inc, "FY"):
+            end = str(col)[:10]
+            if end not in flows:
+                ccol = next((x for x in _cols(cf, "FY") if str(x)[:10] == end), None)
+                flows[end] = flow_lines(inc, cf, col, ccol)
+                new = True
+        for col in _inst_cols(bs):
+            end = str(col)[:10]
+            if end not in stocks:
+                stocks[end] = stock_lines(bs, col)
+        if new:
+            used.append(k)
+        ends = sorted(flows, reverse=True)
+        if len(ends) >= years and all(any(abs((date.fromisoformat(s) - date.fromisoformat(e)).days) <= 10 for s in stocks)
+                                      for e in ends[:years]):
+            break
+    ends = sorted(flows, reverse=True)[:years]
+    cols = []
+    for e in ends:
+        b = next((stocks[s] for s in stocks if abs((date.fromisoformat(s) - date.fromisoformat(e)).days) <= 10), {})
+        cols.append((f"FY {e}", compute(flows[e], b)))
+        if not is_num(flows[e].get("op_income")) and is_num(flows[e].get("pretax")):
+            notes.add("EBIT = pretax income + interest expense (no operating income line)")
+    # LTM from the latest 10-Q after the latest 10-K
+    q = next((f for f in fl if f.form.startswith("10-Q") and str(f.filing_date) > str(tenks[0].filing_date)), None)
+    if q is not None:
+        st, kst = analysis.statements(q), analysis.statements(tenks[0])
+        qi, qc = analysis._col(st["inc"], "YTD"), analysis._col(st["cf"], "YTD")
+        ki, kc = _cols(kst["inc"], "FY"), _cols(kst["cf"], "FY")
+        if len(qi) >= 2 and len(qc) >= 2 and ki and kc:
+            fy = flow_lines(kst["inc"], kst["cf"], ki[0], kc[0])
+            cur = flow_lines(st["inc"], st["cf"], qi[0], qc[0])
+            pri = flow_lines(st["inc"], st["cf"], qi[1], qc[1])
+            L = {k: fy[k] + cur.get(k) - pri.get(k) if all(is_num(v) for v in (fy[k], cur.get(k), pri.get(k))) else None for k in fy}
+            bcol = _inst_cols(st["bs"])[0]
+            cols.insert(0, (f"LTM {str(tools.period(q))[:10]}", compute(L, stock_lines(st["bs"], bcol))))
+            used.insert(0, q)
+    fy_rev = [flows[e].get("revenue") for e in ends]
+    cagr = None
+    if len(fy_rev) >= 2 and all(is_num(v) and v > 0 for v in (fy_rev[0], fy_rev[-1])):
+        cagr = (fy_rev[0] / fy_rev[-1]) ** (1 / (len(fy_rev) - 1)) - 1
+    kind = analysis.financial_kind(c)
+    if kind:
+        notes.add(f"a {kind}: EBITDA, leverage and coverage ratios are not meaningful; " + analysis.FIN_ADVICE[kind])
+    cur = analysis.statements(tenks[0]).get("currency", "USD")
+    if cur != "USD":
+        notes.add(f"amounts in {cur} millions")
+    return {"company": c, "cols": cols, "used": used, "notes": sorted(notes), "cagr": cagr, "cagr_years": len(fy_rev) - 1,
+            "currency": cur}
+
+
+FORMULAS = ("EBITDA = EBIT (operating income as reported) + D&A from the cash flow statement, unadjusted. FCF = cash from "
+            "operations - CapEx. Debt = short-term debt + current portion + long-term debt from the balance sheet (no leases). "
+            "ROIC = EBIT x (1 - effective tax rate, kept within 0-50%) / (debt + equity - cash), on period-end balances. "
+            "ROE = net income / period-end equity. DSO = receivables / revenue x 365; DIO and DPO use cost of revenue "
+            "(period-end balances; LTM uses the latest quarter end). Net buybacks are repurchases net of issuance. A company with a "
+            "finance arm (Deere, Caterpillar) carries its debt and, where EBIT is built from pretax income, its interest: "
+            "leverage and coverage then mix the industrial and the lending business.")
+
+
+def ratios(tickers: list[str], years: int = 3) -> tuple[str, list[dict]]:
+    ts = [t.strip().upper() for t in tickers if t.strip()][:20]
+    if not ts:
+        raise UserError("Give at least one ticker.")
+    years = max(1, min(int(years or 3), 6))
+    _, res = analysis._run_all(ts, lambda t: company_ratios(t, years))
+    out, data, errors, comp, sources = [], [], [], [], []
+    for t in ts:
+        r = res[t]
+        if isinstance(r, Exception):
+            errors.append(f"- {t}: {r}")
+            continue
+        c, cols = r["company"], r["cols"]
+        lab0, v0 = cols[0]
+        comp.append([t + (f" ({r['currency']})" if r["currency"] != "USD" else ""), lab0] + [fmt(k, v0[k]) for k in ("Revenue ($M)", "EBITDA margin", "EBIT margin", "Net debt / EBITDA",
+                                                         "EBIT / interest", "ROIC (after tax)", "FCF margin")]
+                    + [pct(r["cagr"]) + (f" ({r['cagr_years']}y)" if r["cagr"] is not None else "")])
+        keys = list(v0)
+        rows = [[k] + [fmt(k, v[k]) for _, v in cols] for k in keys if any(v[k] is not None for _, v in cols)]
+        out += [f"### {t}: {c.name}", "", md_table([""] + [lab for lab, _ in cols], rows), ""]
+        if r["notes"]:
+            out += ["Notes: " + "; ".join(r["notes"]) + ".", ""]
+        for lab, v in cols:
+            data.append({"ticker": t, "company": c.name, "period": lab, **v})
+        for f in r["used"]:
+            sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
+    head = ["## Ratios from the filed statements", ""]
+    if comp:
+        head += [md_table(["Ticker", "Latest", "Revenue ($M)", "EBITDA margin", "EBIT margin", "Net debt / EBITDA", "EBIT / interest",
+                           "ROIC", "FCF margin", "Revenue CAGR (FY)"], comp), ""]
+    head += [f"_{FORMULAS}_", ""]
+    if errors:
+        head += ["**Not included**", ""] + errors + [""]
+    src = ["---", "**Sources (SEC EDGAR)**", "", "| Ticker | Form | Filed | Period | Accession number | URL |", "|---|---|---|---|---|---|"] + sources
+    return "\n".join(head + out + src), data
