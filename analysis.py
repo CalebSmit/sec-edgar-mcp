@@ -1,0 +1,661 @@
+"""Comp-set analysis: why EBITDA margin and enterprise value moved over the past year.
+
+Both start from a *snapshot* of one company at one filing: LTM income and cash
+flow lines, the balance sheet, and shares outstanding from the cover page. The
+latest snapshot is compared with the one a year earlier (the filing for the
+same fiscal period). Everything comes from the company's own XBRL statements,
+matched by each line's standardized concept, and every snapshot names the
+filings it used.
+
+LTM from a 10-Q = the fiscal year in the 10-K before it + this year's YTD - last
+year's YTD. From a 10-K, LTM is the fiscal year.
+"""
+from __future__ import annotations
+
+import concurrent.futures as cf
+import json
+import math
+import re
+import time
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+
+import threading
+from collections import OrderedDict
+
+import tools
+from tools import UserError, is_num, md_table, money, parsed
+
+COMBINED_DA = ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet",
+               "DepreciationAmortizationAndOther")
+
+
+# ---------- reading lines out of one statement column ----------
+def _frame(statement):
+    df = statement.to_dataframe()
+    if "dimension" in df.columns:
+        df = df[~df["dimension"].astype(bool)]
+    if "abstract" in df.columns:
+        df = df[~df["abstract"].astype(bool)]
+    return df
+
+
+def _col(df, kind: str):
+    cols = [c for c in df.columns if str(c).endswith(f"({kind})")]
+    if kind == "YTD" and len(cols) < 2:   # a first-quarter 10-Q: the quarter is the year to date
+        cols = [c for c in df.columns if re.search(r"\(Q\d\)$", str(c))]
+    return cols
+
+
+def _std(df, col, std: str, biggest=True):
+    rows = [(r[col], r) for _, r in df.iterrows() if r.get("standard_concept") == std and is_num(r.get(col))]
+    if not rows:
+        return None
+    return max(rows, key=lambda x: abs(x[0]))[0] if biggest else rows[0][0]
+
+
+def _concept(df, col, *names):
+    for _, r in df.iterrows():
+        if any(str(r["concept"]).endswith("_" + n) for n in names) and is_num(r.get(col)):
+            return r[col]
+    return None
+
+
+def orientation(df, col) -> float:
+    """+1 if this statement shows costs as positive numbers, -1 if as negative.
+
+    Filers differ: Caterpillar's 10-K shows cost of goods sold as 44,752, Terex's 10-Q as -5,083.
+    Everything here works in "costs positive", so a negative cost-of-revenue or SG&A line flips
+    the statement's cost lines. (Before this, Terex's SG&A came out with the wrong sign.)
+    """
+    for std in ("CostOfGoodsAndServicesSold", "SellingGeneralAndAdminExpenses", "CostsSubtotal"):
+        v = _std(df, col, std)
+        if is_num(v) and v != 0:
+            return -1.0 if v < 0 else 1.0
+    return 1.0
+
+
+def income_lines(df, col) -> dict:
+    cost = lambda v: abs(v) if is_num(v) else None
+    return {"revenue": _std(df, col, "Revenue"),
+            "cogs": cost(_std(df, col, "CostOfGoodsAndServicesSold")),
+            "gross_profit": _concept(df, col, "GrossProfit"),
+            "sga": cost(_std(df, col, "SellingGeneralAndAdminExpenses")),
+            "rnd": cost(_std(df, col, "ResearchAndDevelopmentExpenses")),
+            "op_income": _concept(df, col, "OperatingIncomeLoss"),
+            "pretax": _std(df, col, "PretaxIncomeLoss"),
+            "interest": cost(_std(df, col, "InterestExpense", biggest=False))}
+
+
+def da_line(df, col) -> tuple[float | None, str]:
+    """D&A from the cash flow statement, and which line(s) it is.
+
+    A combined D&A line is used alone. Otherwise depreciation and amortization
+    of intangibles are added (AGCO reports them separately; taking depreciation
+    alone understated its D&A). Last resort: the first line labelled with both
+    words, named in the notes so the analyst can check it.
+    """
+    for _, r in df.iterrows():
+        if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
+            return abs(r[col]), str(r.get("label"))
+    parts = [(r[col], str(r.get("label"))) for _, r in df.iterrows()
+             if r.get("standard_concept") in ("DepreciationExpense", "AmortizationOfIntangibles") and is_num(r.get(col))]
+    if parts:
+        return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
+    for _, r in df.iterrows():
+        lab = str(r.get("label", ""))
+        if re.search(r"depreciation", lab, re.I) and re.search(r"amorti", lab, re.I) and is_num(r.get(col)):
+            return abs(r[col]), lab
+    return None, ""
+
+
+def balance_lines(df, col) -> dict:
+    def total(stds):
+        seen, vals, labs = set(), [], []
+        for _, r in df.iterrows():
+            if r.get("standard_concept") in stds and r["concept"] not in seen and is_num(r.get(col)):
+                seen.add(r["concept"])
+                vals.append(r[col])
+                labs.append(str(r.get("label")))
+        return (sum(vals) if vals else None), labs
+    # us-gaap LongTermDebt (unlike LongTermDebtNoncurrent) already includes the current portion:
+    # when it is the long-term line, the current portion is not added again.
+    lt_total = any(str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt" for _, r in df.iterrows())
+    debt, dl = total(("ShortTermDebt", "LongTermDebt") if lt_total else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"))
+    cash, cl = total(("CashAndMarketableSecurities",))
+    nci, nl = total(("MinorityInterestBalance", "TemporaryAndMezzanineFinancing"))
+    pref, pl = total(("PreferredStock",))
+    return {"debt": debt, "cash": cash, "nci": nci, "pref": pref,
+            "lines": {"Debt": dl, "Cash": cl, "Noncontrolling interest": nl, "Preferred": pl}}
+
+
+def cover_shares(xb) -> tuple[float | None, str]:
+    try:
+        facts = xb.facts.query().by_concept("EntityCommonStockSharesOutstanding").execute()
+    except Exception:
+        return None, ""
+    vals = [f for f in facts if is_num(f.get("numeric_value"))]
+    if not vals:
+        return None, ""
+    latest = max(str(f.get("period_instant") or "") for f in vals)
+    return sum(f["numeric_value"] for f in vals if str(f.get("period_instant") or "") == latest), latest
+
+
+# ---------- statements, extracted once per filing ----------
+# A parsed XBRL filing holds 50-100 MB; the three statements as tables are a few
+# KB. A comp set touches four filings a company, so the tables are kept (by
+# accession number: a filing never changes) and the parsed filing is let go.
+# Before this, six companies took nine minutes, re-reading filings the
+# four-entry parsed-filing cache had already evicted.
+_ST: OrderedDict = OrderedDict()
+_ST_LOCK = threading.Lock()
+
+
+def statements(f) -> dict:
+    key = f.accession_no
+    with _ST_LOCK:
+        if key in _ST:
+            _ST.move_to_end(key)
+            return _ST[key]
+    from edgar.financials import Financials
+    xb = f.xbrl()
+    if xb is None:
+        raise UserError(f"The {f.form} filed {f.filing_date} has no XBRL financial data.")
+    fin = Financials(xb)
+    out = {"inc": _frame(fin.income_statement()), "cf": _frame(fin.cash_flow_statement()), "bs": _frame(fin.balance_sheet())}
+    out["shares"], out["shares_date"] = cover_shares(xb)
+    out["bs_shares"] = _std_any(out["bs"], ("SharesOutstanding",)) if out["bs"] is not None else None
+    with _ST_LOCK:
+        _ST[key] = out
+        while len(_ST) > 400:
+            _ST.popitem(last=False)
+    return out
+
+
+def _std_any(df, names):
+    for _, r in df.iterrows():
+        if any(str(r["concept"]).endswith("_" + n) or r.get("standard_concept") == n for n in names):
+            cols = [c for c in df.columns if tools.PERIOD_COL.match(str(c))]
+            if cols and is_num(r.get(cols[0])):
+                return r[cols[0]]
+    return None
+
+
+# ---------- snapshots ----------
+def _forms(c, forms=("10-K", "10-Q")):
+    out = []
+    for form in forms:
+        fl = c.get_filings(form=form)
+        if fl is not None and len(fl):
+            out += list(fl.head(12))
+    return sorted(out, key=lambda f: str(f.filing_date), reverse=True)
+
+
+def snapshot(c, f, all_filings) -> dict:
+    st = statements(f)
+    inc, cfs, bs = st["inc"], st["cf"], st["bs"]
+    notes, used = [], [f]
+    if f.form.startswith("10-K"):
+        icol, ccol = _col(inc, "FY")[0], _col(cfs, "FY")[0]
+        lines = income_lines(inc, icol)
+        is_rows = [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()]
+        o = orientation(inc, icol)
+        vals = {r["concept"]: r.get(icol) for _, r in inc.iterrows()}
+        between = {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
+        lines["da"], da_lab = da_line(cfs, ccol)
+        basis = f"FY ended {icol[:10]}"
+    else:
+        k = next((x for x in all_filings if x.form.startswith("10-K") and str(x.filing_date) < str(f.filing_date)), None)
+        if k is None:
+            raise UserError(f"{c.name}: no 10-K before the {f.form} of {f.filing_date}, so no LTM.")
+        used.append(k)
+        kst = statements(k)
+        kinc, kcf = kst["inc"], kst["cf"]
+        qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
+        if len(qi) < 2 or len(qc) < 2:
+            raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no prior-year YTD column, so no LTM.")
+        fy_i, fy_c = income_lines(kinc, _col(kinc, "FY")[0]), None
+        cur_i, pri_i = income_lines(inc, qi[0]), income_lines(inc, qi[1])
+        lines = {}
+        for key in fy_i:
+            a, b, x = fy_i[key], cur_i[key], pri_i[key]
+            lines[key] = a + b - x if all(is_num(v) for v in (a, b, x)) else None
+        kcol = _col(kinc, "FY")[0]
+        kmap = {r["concept"]: r.get(kcol) for _, r in kinc.iterrows()}
+        is_rows = []
+        for _, r in inc.iterrows():
+            a, b, x = kmap.get(r["concept"]), r.get(qi[0]), r.get(qi[1])
+            is_rows.append((r["concept"], str(r.get("label")), r.get("standard_concept"),
+                            a + b - x if all(is_num(v) for v in (a, b, x)) else None))
+        # A one-off line (an impairment, a loss on a sale) is often in the 10-K's year and absent from
+        # this year's 10-Q because there was none this year. Requiring all three columns dropped it, so
+        # here a line not presented in a period counts as zero, and lines come from both filings.
+        qcur = {r["concept"]: r.get(qi[0]) for _, r in inc.iterrows()}
+        qpri = {r["concept"]: r.get(qi[1]) for _, r in inc.iterrows()}
+        z = lambda v: v if is_num(v) else 0.0
+        ok_, oq = orientation(kinc, kcol), orientation(inc, qi[0])
+        between = {}
+        for cpt, lab in range_rows(kinc) + range_rows(inc):
+            between[cpt] = (lab, ok_ * z(kmap.get(cpt)) + oq * (z(qcur.get(cpt)) - z(qpri.get(cpt))))
+        fy_c, fl_lab = da_line(kcf, _col(kcf, "FY")[0])
+        cur_c, da_lab = da_line(cfs, qc[0])
+        pri_c, _ = da_line(cfs, qc[1])
+        lines["da"] = fy_c + cur_c - pri_c if all(is_num(v) for v in (fy_c, cur_c, pri_c)) else None
+        basis = f"LTM ended {str(f.period_of_report)[:10]}"
+    if da_lab and not re.fullmatch(r"(?i)depreciation,? (depletion )?and amortization", da_lab.strip()):
+        notes.append(f'D&A = "{da_lab}"')
+    # EBIT: operating income as reported; without one, pretax income + interest expense, and say so
+    if is_num(lines.get("op_income")):
+        lines["ebit"] = lines["op_income"]
+    elif is_num(lines.get("pretax")) and is_num(lines.get("interest")):
+        lines["ebit"] = lines["pretax"] + lines["interest"]
+        notes.append("no operating income line: EBIT = pretax income + interest expense")
+    else:
+        lines["ebit"] = None
+    if not is_num(lines.get("gross_profit")) and is_num(lines.get("revenue")) and is_num(lines.get("cogs")):
+        lines["gross_profit"] = lines["revenue"] - lines["cogs"]
+    lines["ebitda"] = lines["ebit"] + lines["da"] if is_num(lines.get("ebit")) and is_num(lines.get("da")) else None
+    bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
+    shares, shares_date = st["shares"], st["shares_date"]
+    # Cover-page counts are sometimes tagged at the wrong scale (XBRL US rule DQC_0095 exists for it):
+    # if the balance sheet's own count disagrees by more than 2x, flag it and use the balance sheet's.
+    bsh = st.get("bs_shares")
+    if is_num(shares) and is_num(bsh) and bsh > 0 and not 0.5 < shares / bsh < 2:
+        notes.append(f"cover-page shares ({shares:,.0f}) disagree with the balance sheet's ({bsh:,.0f}); the balance sheet's are used")
+        shares, shares_date = bsh, str(f.period_of_report)[:10]
+    return {"filing": f, "used": used, "basis": basis, "is_rows": is_rows, "between": between, "period_end": str(f.period_of_report)[:10], "lines": lines,
+            "bs": balance_lines(bs, bcol), "bs_date": str(bcol)[:10], "shares": shares, "shares_date": shares_date, "notes": notes}
+
+
+def pair(ticker: str) -> tuple:
+    """The latest snapshot and the one for the same fiscal period a year earlier."""
+    c = tools.company(ticker)
+    fl = _forms(c)
+    if not fl:
+        raise UserError(f"{c.name} has no 10-K or 10-Q on EDGAR.")
+    latest = fl[0]
+    end = datetime.fromisoformat(str(latest.period_of_report)[:10])
+    target = end - timedelta(days=365)
+    prior = min((f for f in fl[1:] if f.period_of_report), key=lambda f: abs((datetime.fromisoformat(str(f.period_of_report)[:10]) - target).days),
+                default=None)
+    if prior is None or abs((datetime.fromisoformat(str(prior.period_of_report)[:10]) - target).days) > 25:
+        raise UserError(f"{c.name}: no filing for the period a year before {end.date()}.")
+    return c, snapshot(c, latest, fl), snapshot(c, prior, fl)
+
+
+def _ratio(lines, key):
+    r, v = lines.get("revenue"), lines.get(key)
+    return v / r if is_num(r) and r and is_num(v) else None
+
+
+def bps(x) -> str:
+    return "" if x is None else f"{x * 1e4:+,.0f}"
+
+
+# ---------- MD&A: the sentences where management explains margins ----------
+DRIVER = re.compile(r"\b(margin|pric(e|ing)|volume|mix|cost|inflation|tariff|restructur|productivity|currency|foreign exchange|"
+                    r"selling, general|SG&A|freight|material|labor|absorption|utilization)", re.I)
+DIRECTION = re.compile(r"\b(increas|decreas|higher|lower|improv|declin|unfavorable|favorable|offset|driven|due to|primarily|"
+                       r"reflect|partially)", re.I)
+
+
+def _mdna(f) -> str:
+    doc = parsed(f)
+    for key in (("Item 7",) if f.form.startswith("10-K") else ("Item 2", "Part I, Item 2")):
+        try:
+            text = str(doc[key] or "")
+        except Exception:
+            text = ""
+        if text:
+            return tools.clean_text(text)
+    return ""
+
+
+def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
+    text = tools._cached("mdna:" + f.accession_no, lambda: _mdna(f))
+    scored, seen = [], []
+    n = 0
+    for para in re.split(r"\n\s*\n", text):
+        para = " ".join(para.split())
+        if len(para) < 80:        # headings, page numbers, table fragments
+            continue
+        for s in re.split(r"(?<=[.!?])\s+(?=[A-Z(])", para):
+            n += 1
+            if len(s) < 60 or not DIRECTION.search(s):
+                continue
+            hits = len(DRIVER.findall(s))
+            if not hits:
+                continue
+            words = set(re.findall(r"[a-z]+", s.lower()))
+            # the quarter and year-to-date versions of one sentence: keep the first
+            if any(len(words & w) / max(1, len(words | w)) > 0.7 for w in seen):
+                continue
+            seen.append(words)
+            score = hits + (2 if re.search(r"margin", s, re.I) else 0) + (1 if re.search(r"\d", s) else 0)
+            scored.append((score, n, s if len(s) <= max_len else s[:max_len] + " [...]"))
+    best = sorted(scored, key=lambda x: (-x[0], x[1]))[:limit]
+    return [s for _, _, s in sorted(best, key=lambda x: x[1])]
+
+
+# ---------- EBITDA margin bridge ----------
+def _bridge(a: dict, b: dict) -> dict:
+    """Change in EBITDA margin from a (prior) to b (latest), split by line, in decimal (x1e4 for bps).
+
+    EBITDA margin = gross margin - SG&A% - R&D% - other operating items% + D&A%. "Other" is what is
+    left between gross profit and EBIT, so the parts add up to the total exactly.
+    """
+    m = {}
+    for key, lines in (("a", a), ("b", b)):
+        gm, sga, rnd = _ratio(lines, "gross_profit"), _ratio(lines, "sga") or 0.0, _ratio(lines, "rnd") or 0.0
+        ebit, da, ebitda = _ratio(lines, "ebit"), _ratio(lines, "da"), _ratio(lines, "ebitda")
+        other = gm - sga - rnd - ebit if gm is not None and ebit is not None else None
+        m[key] = {"gm": gm, "sga": sga, "rnd": rnd, "other": other, "ebit": ebit, "da": da, "ebitda": ebitda}
+    pa, pb = m["a"], m["b"]
+    out = {"margins": m}
+    if pa["ebitda"] is None or pb["ebitda"] is None:
+        return out
+    out["total"] = pb["ebitda"] - pa["ebitda"]
+    if pa["gm"] is not None and pb["gm"] is not None:
+        out["parts"] = {"Gross margin": pb["gm"] - pa["gm"], "SG&A": -(pb["sga"] - pa["sga"]), "R&D": -(pb["rnd"] - pa["rnd"]),
+                        "Other operating items": -(pb["other"] - pa["other"]), "D&A add-back": pb["da"] - pa["da"]}
+    else:   # no cost of revenue line: operating margin and D&A only
+        out["parts"] = {"Operating margin": pb["ebit"] - pa["ebit"], "D&A add-back": pb["da"] - pa["da"]}
+    return out
+
+
+NAMED = {"Revenue", "CostOfGoodsAndServicesSold", "SellingGeneralAndAdminExpenses", "ResearchAndDevelopmentExpenses",
+         "CostsSubtotal", "OperatingIncomeLoss", "GrossProfit"}
+
+
+def range_rows(df) -> list:
+    """(concept, label) for the lines between gross profit (or cost of revenue) and operating income."""
+    rows = [(r["concept"], str(r.get("label")), r.get("standard_concept")) for _, r in df.iterrows()]
+    idx = [i for i, (cpt, _, std) in enumerate(rows) if std in ("CostOfGoodsAndServicesSold", "GrossProfit") or str(cpt).endswith("_GrossProfit")]
+    end = next((i for i, (cpt, _, _) in enumerate(rows) if str(cpt).endswith("_OperatingIncomeLoss")), None)
+    if not idx or end is None:
+        return []
+    return [(cpt, lab) for cpt, lab, std in rows[max(idx) + 1:end]
+            if std not in NAMED and not re.match(r"(?i)total", lab) and not str(cpt).endswith("_GrossProfit")]
+
+
+def _between(snap) -> dict:
+    return snap.get("between", {})
+
+
+def other_items(prev: dict, now: dict, top: int = 5) -> list[str]:
+    """The lines between gross profit and EBIT that the bridge does not name, largest LTM change first.
+
+    Lines from both periods are used: a charge taken a year ago and absent now (an impairment, a loss
+    on a sale) is often the whole story, and it appears only in the earlier filing. A last line says
+    how much of the bucket's change the listed lines do not explain.
+    """
+    a, b = _between(prev), _between(now)
+    if not a and not b:
+        return []
+    moves = []
+    for cpt in set(a) | set(b):
+        lab = (b.get(cpt) or a.get(cpt))[0]
+        va, vb = (a.get(cpt) or (None, None))[1], (b.get(cpt) or (None, None))[1]
+        moves.append(((vb or 0) - (va or 0), lab, va, vb))
+    moves.sort(key=lambda m: -abs(m[0]))
+    shown = [m for m in moves[:top] if abs(m[0]) >= 1e6]
+    lines = [f"{lab}: {money(va) or 'none'} -> {money(vb) or 'none'} ($M)" for _, lab, va, vb in shown]
+    oa, ob = prev["lines"], now["lines"]
+    if all(is_num(oa.get(k)) for k in ("gross_profit", "ebit")) and all(is_num(ob.get(k)) for k in ("gross_profit", "ebit")):
+        bucket = lambda L: L["gross_profit"] - L["ebit"] - (L.get("sga") or 0) - (L.get("rnd") or 0)
+        change = bucket(ob) - bucket(oa)
+        rest = change - sum(m[0] for m in shown)
+        if abs(rest) >= 1e6:
+            lines.append(f"Not explained by the lines above: {money(rest)} ($M) of the {money(change)} ($M) change in the bucket "
+                         "(lines tagged differently in the two years, or not shown)")
+    return lines
+
+
+EVENT_ITEMS = {"1.01": "material agreement", "2.01": "acquisition or disposal completed", "2.05": "exit or restructuring costs",
+               "2.06": "material impairment", "4.02": "NON-RELIANCE on past financial statements (possible restatement)"}
+
+
+def events(c, days: int = 400) -> list[str]:
+    """8-Ks of the last ~13 months whose item numbers explain a margin or EV move, from the filing list
+    (no documents downloaded). Item 4.02 is flagged loudly: the figures may be restated."""
+    fl = c.get_filings(form="8-K")
+    if fl is None or not len(fl):
+        return []
+    since = (date.today() - timedelta(days=days)).isoformat()
+    out = []
+    for f in list(fl.head(40)):
+        if str(f.filing_date) < since:
+            break
+        items = [i.strip() for i in str(getattr(f, "items", "") or "").split(",") if i.strip()]
+        hits = [EVENT_ITEMS[i] for i in items if i in EVENT_ITEMS]
+        if hits:
+            out.append(f"{f.filing_date}: {', '.join(hits)} ([8-K]({f.homepage_url}))")
+    return out
+
+
+def _run_all(tickers, fn):
+    ts = [t.strip().upper() for t in (tickers or []) if t and t.strip()][:20]
+    if not ts:
+        raise UserError("Give at least one ticker.")
+    results = {}
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:   # the SEC rate limit is shared; parsing is the slow part
+        futs = {ex.submit(fn, t): t for t in ts}
+        for fut in cf.as_completed(futs):
+            t = futs[fut]
+            try:
+                results[t] = fut.result()
+            except Exception as e:
+                results[t] = e
+    return ts, results
+
+
+def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple[str, list[dict]]:
+    ts, res = _run_all(tickers, pair)
+    summary, bridge, detail, errors, data, sources = [], [], [], [], [], []
+    for t in ts:
+        r = res[t]
+        if isinstance(r, Exception):
+            errors.append(f"- {t}: {r}")
+            continue
+        c, now, prev = r
+        b = _bridge(prev["lines"], now["lines"])
+        ma, mb = b["margins"]["a"], b["margins"]["b"]
+        ra, rb = prev["lines"].get("revenue"), now["lines"].get("revenue")
+        g = rb / ra - 1 if is_num(ra) and is_num(rb) and ra else None
+        parts = b.get("parts", {})
+        top = max(parts.items(), key=lambda kv: abs(kv[1]))[0] if parts else ""
+        summary.append([t, now["basis"], tools.pct(g), money(prev["lines"].get("ebitda")), money(now["lines"].get("ebitda")),
+                        tools.pct(ma["ebitda"]), tools.pct(mb["ebitda"]), bps(b.get("total")), top])
+        cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
+        bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
+        notes = sorted(set(now["notes"] + prev["notes"]))
+        data.append({"ticker": t, "company": c.name, "basis_latest": now["basis"], "basis_prior": prev["basis"],
+                     "revenue_prior": ra, "revenue_latest": rb, "revenue_growth": g,
+                     "ebitda_prior": prev["lines"].get("ebitda"), "ebitda_latest": now["lines"].get("ebitda"),
+                     "ebitda_margin_prior": ma["ebitda"], "ebitda_margin_latest": mb["ebitda"], "change_bps": (b.get("total") or 0) * 1e4 if "total" in b else None,
+                     **{f"bps_{k}": v * 1e4 for k, v in parts.items()}, "notes": "; ".join(notes)})
+        block = [f"### {t}: {c.name}", "",
+                 f"{prev['basis']} vs {now['basis']}" + (f". Notes: {'; '.join(notes)}." if notes else ""), ""]
+        rows = []
+        for lab, key in (("Revenue ($M)", "revenue"), ("Gross profit ($M)", "gross_profit"), ("EBIT ($M)", "ebit"), ("D&A ($M)", "da"),
+                         ("EBITDA ($M)", "ebitda")):
+            rows.append([lab, money(prev["lines"].get(key)), money(now["lines"].get(key)), ""])
+        for lab, key in (("Gross margin", "gm"), ("SG&A % of revenue", "sga"), ("R&D % of revenue", "rnd"),
+                         ("Other operating items % of revenue", "other"), ("EBIT margin", "ebit"), ("D&A % of revenue", "da"),
+                         ("EBITDA margin", "ebitda")):
+            a_, b_ = ma[key], mb[key]
+            rows.append([lab, tools.pct(a_), tools.pct(b_), bps(b_ - a_) if a_ is not None and b_ is not None else ""])
+        block += [md_table(["", prev["basis"], now["basis"], "Change (bps)"], rows), ""]
+        oth = other_items(prev, now)
+        if oth and "Other operating items" in parts and abs(parts["Other operating items"]) >= 0.0025:
+            block += ["Inside \"other operating items\" (LTM, a year earlier -> latest; costs positive, income in brackets):", ""] + [f"- {x}" for x in oth] + [""]
+        ev_ = events(c)
+        if ev_:
+            block += ["8-K events in the last 13 months:", ""] + [f"- {x}" for x in ev_] + [""]
+        if include_mdna:
+            # The 10-Q's MD&A explains the quarter and year to date; the 10-K's explains the fiscal year
+            # that makes up the rest of the LTM window. Both are shown, each labelled.
+            mds = [now["filing"]] + [x for x in now["used"][1:] if x.form.startswith("10-K")]
+            for f in mds:
+                sents = driver_sentences(f, limit=4 if len(mds) > 1 else 6)
+                if sents:
+                    what = "the fiscal year" if f.form.startswith("10-K") else "the quarter and year to date"
+                    block += [f"What management says about {what} ({f.form} filed {f.filing_date}, MD&A):", ""]
+                    block += [f"> {x}" for x in sents] + [""]
+        detail += block
+        for f in {x.accession_no: x for x in now["used"] + prev["used"]}.values():
+            sources.append(f"| {t} | {f.form} | {f.filing_date} | {f.period_of_report} | {f.accession_no} | {f.homepage_url} |")
+    out = ["## EBITDA margin: latest twelve months vs the same period a year earlier", "",
+           md_table(["Ticker", "Latest period", "Revenue growth", "EBITDA prior ($M)", "EBITDA latest ($M)", "Margin prior",
+                     "Margin latest", "Change (bps)", "Biggest driver"], summary), "",
+           "**Where the change came from (basis points of revenue; the parts add up to the change)**", "",
+           md_table(["Ticker", "Change", "Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"], bridge), "",
+           "_EBITDA here is reported EBIT (operating income) + D&A from the cash flow statement: unadjusted, before any "
+           "add-backs. LTM = fiscal year + current YTD - prior YTD from the company's own XBRL statements; the prior period is the "
+           "filing for the same fiscal period a year earlier. A positive SG&A, R&D or other figure means those costs fell as a "
+           "share of revenue. \"Other operating items\" is everything between gross profit and EBIT not named (for example "
+           "restructuring, amortization shown separately, other operating income)._", ""]
+    if errors:
+        out += ["**Not included**", ""] + errors + [""]
+    out += detail
+    out += ["---", "**Sources (SEC EDGAR)**", "", "| Ticker | Form | Filed | Period | Accession number | URL |", "|---|---|---|---|---|---|"]
+    out += sources
+    return "\n".join(out), data
+
+
+# ---------- prices ----------
+def yahoo_close(ticker: str, on: date) -> tuple[float | None, str]:
+    """The closing price on or before a date, from Yahoo Finance's public chart endpoint.
+
+    Unofficial and not licensed for redistribution: fine for a quick look, but use the firm's
+    licensed source (Capital IQ, FactSet, Bloomberg) for anything that goes in a report.
+    """
+    sym = ticker.replace(".", "-")
+    p2 = int(datetime(on.year, on.month, on.day, tzinfo=timezone.utc).timestamp()) + 86400
+    p1 = p2 - 12 * 86400
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1={p1}&period2={p2}&interval=1d"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; sec-edgar-mcp)"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            j = json.load(r)
+        res = j["chart"]["result"][0]
+        pts = [(ts, c_) for ts, c_ in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]) if c_ is not None]
+        ts, close = pts[-1]
+        return float(close), datetime.fromtimestamp(ts, tz=timezone.utc).date().isoformat()
+    except Exception:
+        return None, ""
+
+
+# ---------- EV bridge ----------
+def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None = None) -> tuple[str, list[dict]]:
+    """prices: {"CAT": [price_now, price_year_ago], ...} from the firm's own source; otherwise Yahoo is tried."""
+    today = date.fromisoformat(as_of) if as_of else date.today()
+    year_ago = today.replace(year=today.year - 1) if not (today.month == 2 and today.day == 29) else today - timedelta(days=365)
+    prices = {k.upper(): v for k, v in (prices or {}).items()}
+    ts, res = _run_all(tickers, pair)
+    summary, mult, detail, errors, data, sources = [], [], [], [], [], []
+    yahoo_used = False
+    for t in ts:
+        r = res[t]
+        if isinstance(r, Exception):
+            errors.append(f"- {t}: {r}")
+            continue
+        c, now, prev = r
+        if t in prices and len(prices[t]) == 2:
+            p_now, p_prev = float(prices[t][0]), float(prices[t][1])
+            d_now, d_prev, psrc = today.isoformat(), year_ago.isoformat(), "supplied"
+        else:
+            (p_now, d_now), (p_prev, d_prev) = yahoo_close(t, today), yahoo_close(t, year_ago)
+            psrc = "Yahoo Finance (unofficial)"
+            yahoo_used = True
+        if not (is_num(p_now) and is_num(p_prev)):
+            errors.append(f"- {t}: no share price (pass prices as [now, a year ago] from your market data source).")
+            continue
+        snaps = []
+        for snap, p in ((prev, p_prev), (now, p_now)):
+            bs, sh = snap["bs"], snap["shares"]
+            if not is_num(sh):
+                raise_ = f"no shares outstanding on the cover of the {snap['filing'].form} filed {snap['filing'].filing_date}"
+                snaps.append(None)
+                errors.append(f"- {t}: {raise_}.")
+                break
+            mcap = p * sh
+            ev = mcap + (bs["debt"] or 0) + (bs["pref"] or 0) + (bs["nci"] or 0) - (bs["cash"] or 0)
+            ebitda = snap["lines"].get("ebitda")
+            snaps.append({"price": p, "shares": sh, "mcap": mcap, "ev": ev, "ebitda": ebitda,
+                          "mult": ev / ebitda if is_num(ebitda) and ebitda > 0 else None})
+        if None in snaps or len(snaps) < 2:
+            continue
+        a, b = snaps
+        d_ev = b["ev"] - a["ev"]
+        price_eff = (b["price"] - a["price"]) * a["shares"]
+        share_eff = (b["shares"] - a["shares"]) * b["price"]
+        debt_eff = (now["bs"]["debt"] or 0) - (prev["bs"]["debt"] or 0)
+        cash_eff = -((now["bs"]["cash"] or 0) - (prev["bs"]["cash"] or 0))
+        other_eff = ((now["bs"]["nci"] or 0) + (now["bs"]["pref"] or 0)) - ((prev["bs"]["nci"] or 0) + (prev["bs"]["pref"] or 0))
+        summary.append([t, money(a["ev"]), money(b["ev"]), tools.pct(b["ev"] / a["ev"] - 1 if a["ev"] else None),
+                        money(price_eff), money(share_eff), money(debt_eff), money(cash_eff), money(other_eff)])
+        if a["mult"] and b["mult"]:
+            growth_eff = a["mult"] * (b["ebitda"] - a["ebitda"])
+            mult_eff = (b["mult"] - a["mult"]) * b["ebitda"]
+            mult.append([t, f"{a['mult']:.1f}x", f"{b['mult']:.1f}x", money(a["ebitda"]), money(b["ebitda"]), money(growth_eff), money(mult_eff)])
+        else:
+            growth_eff = mult_eff = None
+            mult.append([t, "n/m", "n/m", money(a["ebitda"]), money(b["ebitda"]), "", ""])
+        data.append({"ticker": t, "company": c.name, "price_source": psrc, "price_prior": a["price"], "price_prior_date": d_prev,
+                     "price_latest": b["price"], "price_latest_date": d_now, "shares_prior": a["shares"], "shares_latest": b["shares"],
+                     "debt_prior": prev["bs"]["debt"], "debt_latest": now["bs"]["debt"], "cash_prior": prev["bs"]["cash"],
+                     "cash_latest": now["bs"]["cash"], "nci_pref_prior": (prev["bs"]["nci"] or 0) + (prev["bs"]["pref"] or 0),
+                     "nci_pref_latest": (now["bs"]["nci"] or 0) + (now["bs"]["pref"] or 0), "ev_prior": a["ev"], "ev_latest": b["ev"],
+                     "ev_change": d_ev, "price_effect": price_eff, "share_count_effect": share_eff, "debt_effect": debt_eff,
+                     "cash_effect": cash_eff, "nci_pref_effect": other_eff, "ltm_ebitda_prior": a["ebitda"], "ltm_ebitda_latest": b["ebitda"],
+                     "ev_ebitda_prior": a["mult"], "ev_ebitda_latest": b["mult"], "ebitda_growth_effect": growth_eff, "multiple_effect": mult_eff})
+        rows = [["Share price ($)", f"{a['price']:,.2f} ({d_prev})", f"{b['price']:,.2f} ({d_now})"],
+                ["Shares outstanding (M, cover page)", f"{a['shares'] / 1e6:,.1f} ({prev['shares_date']})", f"{b['shares'] / 1e6:,.1f} ({now['shares_date']})"],
+                ["Market cap ($M)", money(a["mcap"]), money(b["mcap"])],
+                [f"+ Debt ($M)", money(prev["bs"]["debt"]), money(now["bs"]["debt"])],
+                ["+ Preferred and noncontrolling interest ($M)", money((prev["bs"]["nci"] or 0) + (prev["bs"]["pref"] or 0)),
+                 money((now["bs"]["nci"] or 0) + (now["bs"]["pref"] or 0))],
+                ["- Cash ($M)", money(prev["bs"]["cash"]), money(now["bs"]["cash"])],
+                ["Enterprise value ($M)", money(a["ev"]), money(b["ev"])],
+                ["LTM EBITDA ($M)", money(a["ebitda"]), money(b["ebitda"])],
+                ["EV / LTM EBITDA", f"{a['mult']:.1f}x" if a["mult"] else "n/m", f"{b['mult']:.1f}x" if b["mult"] else "n/m"]]
+        lines = now["bs"]["lines"]
+        detail += [f"### {t}: {c.name}", "", f"Balance sheet at {prev['bs_date']} and {now['bs_date']}; prices: {psrc}.", "",
+                   md_table(["", "A year earlier", "Latest"], rows), "",
+                   "Lines used (latest balance sheet): " + "; ".join(f"{k}: {', '.join(v) or 'none'}" for k, v in lines.items()), ""]
+        ev_ = events(c)
+        if ev_:
+            detail += ["8-K events in the last 13 months (acquisitions, disposals and financings move debt and cash):", ""] + [f"- {x}" for x in ev_] + [""]
+        notes = sorted(set(now["notes"] + prev["notes"]))
+        if notes:
+            detail += ["Notes: " + "; ".join(notes) + ".", ""]
+        for f in {x.accession_no: x for x in [now["filing"], prev["filing"]]}.values():
+            sources.append(f"| {t} | {f.form} | {f.filing_date} | {f.period_of_report} | {f.accession_no} | {f.homepage_url} |")
+    out = ["## Enterprise value: latest vs a year earlier", "",
+           "**What moved EV ($M; the effects add up to the change)**", "",
+           md_table(["Ticker", "EV a year earlier", "EV latest", "Change", "Share price", "Share count", "Debt", "Cash", "NCI and preferred"], summary), "",
+           "**Multiple or earnings? (EV change split into LTM EBITDA growth at the old multiple, and the change in multiple)**", "",
+           md_table(["Ticker", "EV/EBITDA a year earlier", "EV/EBITDA latest", "LTM EBITDA prior ($M)", "LTM EBITDA latest ($M)",
+                     "From EBITDA growth", "From multiple change"], mult), "",
+           "_EV = share price x cover-page shares outstanding + debt (short-term, current portion and long-term, excluding "
+           "operating leases) + preferred stock + noncontrolling interest - cash and marketable securities, each from the "
+           "balance sheet in the latest filing and in the filing for the same period a year earlier. Prices are on the two "
+           "dates shown, so balance sheets lag prices by up to a quarter. Companies with a captive finance arm carry its debt "
+           "on the balance sheet; adjust if your convention excludes it. Price effect = change in price x prior shares; share "
+           "count effect = change in shares x latest price._", ""]
+    if yahoo_used:
+        out += ["**Prices came from Yahoo Finance's unofficial public endpoint.** Check them against the firm's licensed source "
+                "before using them, or pass prices explicitly.", ""]
+    if errors:
+        out += ["**Not included**", ""] + errors + [""]
+    out += detail + ["---", "**Sources (SEC EDGAR)**", "", "| Ticker | Form | Filed | Period | Accession number | URL |", "|---|---|---|---|---|---|"] + sources
+    return "\n".join(out), data
+
+
+def to_xlsx(path: str, sheets: dict[str, list[dict]]) -> str:
+    import pandas as pd
+    with pd.ExcelWriter(path) as xw:
+        for name, rows in sheets.items():
+            pd.DataFrame(rows).to_excel(xw, sheet_name=name[:31], index=False)
+    return path

@@ -76,7 +76,7 @@ def main(base, key, secret=None):
         r = rpc(c, base + "/mcp", "tools/list", key=key, id_=2)
         names = [t["name"] for t in r.json()["result"]["tools"]]
         print("tools:", names)
-        ok &= len(names) == 8
+        ok &= len(names) == 10
         r = rpc(c, base + "/mcp", "tools/call", {"name": "compare_gpc_peers", "arguments": {"tickers": ["CAT", "DE"]}}, key, 3)
         res = r.json()["result"]
         text = res["content"][0]["text"]

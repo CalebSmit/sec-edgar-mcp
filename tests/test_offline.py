@@ -135,5 +135,68 @@ class AsReported(unittest.TestCase):
         self.assertIn("**Revenue section**", md)
 
 
+import analysis  # noqa: E402
+
+
+def frame(cols, rows):
+    """rows: (concept, label, standard_concept, [values...])"""
+    recs = []
+    for concept, label, std, vals in rows:
+        r = {"concept": concept, "label": label, "standard_concept": std, "abstract": False, "dimension": False}
+        r.update(dict(zip(cols, vals)))
+        recs.append(r)
+    return pd.DataFrame(recs)
+
+
+class Bridge(unittest.TestCase):
+    def lines(self, rev, cogs, sga, rnd, ebit, da):
+        return {"revenue": rev, "cogs": cogs, "gross_profit": rev - cogs, "sga": sga, "rnd": rnd, "ebit": ebit,
+                "da": da, "ebitda": ebit + da}
+
+    def test_parts_add_up_to_the_change(self):
+        a = self.lines(1000, 700, 120, 30, 100, 40)
+        b = self.lines(1100, 750, 125, 30, 160, 45)
+        br = analysis._bridge(a, b)
+        self.assertAlmostEqual(sum(br["parts"].values()), br["total"], places=12)
+        self.assertGreater(br["parts"]["Gross margin"], 0)          # 30.0% -> 31.8%
+        self.assertGreater(br["parts"]["SG&A"], 0)                  # 12.0% -> 11.4% of revenue: costs fell, margin up
+
+    def test_negative_costs_are_read_as_costs(self):
+        # Terex's 10-Q shows costs as negative numbers; Caterpillar's 10-K as positive.
+        neg = frame(["Y"], [("us-gaap_Revenues", "Sales", "Revenue", [100.0]),
+                            ("us-gaap_CostOfRevenue", "COGS", "CostOfGoodsAndServicesSold", [-60.0]),
+                            ("us-gaap_SellingGeneralAndAdministrativeExpense", "SG&A", "SellingGeneralAndAdminExpenses", [-20.0])])
+        self.assertEqual(analysis.orientation(neg, "Y"), -1.0)
+        L = analysis.income_lines(neg, "Y")
+        self.assertEqual((L["cogs"], L["sga"]), (60.0, 20.0))
+
+    def test_da_adds_depreciation_and_amortization_when_there_is_no_combined_line(self):
+        cf_ = frame(["Y"], [("us-gaap_Depreciation", "Depreciation", "DepreciationExpense", [250.0]),
+                            ("us-gaap_AmortizationOfIntangibleAssets", "Amortization of intangibles", "AmortizationOfIntangibles", [80.0])])
+        self.assertEqual(analysis.da_line(cf_, "Y")[0], 330.0)
+        both = frame(["Y"], [("us-gaap_DepreciationDepletionAndAmortization", "D&A", "DepreciationExpense", [400.0]),
+                             ("us-gaap_AmortizationOfIntangibleAssets", "Amortization of intangibles", "AmortizationOfIntangibles", [80.0])])
+        self.assertEqual(analysis.da_line(both, "Y")[0], 400.0)      # the combined line already includes it
+
+    def test_debt_is_not_counted_twice(self):
+        # us-gaap LongTermDebt already includes the current portion
+        bs = frame(["2026-09-30"], [("us-gaap_LongTermDebtCurrent", "Current portion", "CurrentPortionOfLongTermDebt", [100.0]),
+                                    ("us-gaap_LongTermDebt", "Long-term debt", "LongTermDebt", [900.0]),
+                                    ("us-gaap_CashAndCashEquivalentsAtCarryingValue", "Cash", "CashAndMarketableSecurities", [50.0])])
+        self.assertEqual(analysis.balance_lines(bs, "2026-09-30")["debt"], 900.0)
+        split = frame(["2026-09-30"], [("us-gaap_LongTermDebtCurrent", "Current portion", "CurrentPortionOfLongTermDebt", [100.0]),
+                                       ("us-gaap_LongTermDebtNoncurrent", "Long-term debt", "LongTermDebt", [800.0])])
+        self.assertEqual(analysis.balance_lines(split, "2026-09-30")["debt"], 900.0)
+
+    def test_other_items_names_a_charge_that_is_gone_and_reconciles(self):
+        prev = {"between": {"x_Impairment": ("Impairment charges", 370e6), "x_Eng": ("Engineering", 460e6)},
+                "lines": {"gross_profit": 2500e6, "ebit": 100e6, "sga": 1310e6, "rnd": 0}}
+        now = {"between": {"x_Eng": ("Engineering", 527e6)},
+               "lines": {"gross_profit": 2530e6, "ebit": 570e6, "sga": 1300e6, "rnd": 0}}
+        out = analysis.other_items(prev, now)
+        self.assertTrue(out[0].startswith("Impairment charges: 370.0 -> none"))
+        self.assertTrue(any(x.startswith("Not explained") for x in out))   # 1,090 -> 660 is -430; lines explain -303
+
+
 if __name__ == "__main__":
     unittest.main()

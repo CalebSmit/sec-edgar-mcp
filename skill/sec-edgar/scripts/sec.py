@@ -8,6 +8,8 @@
     python sec.py peers CAT DE CNH AGCO
     python sec.py filings CAT [--form 8-K] [--limit 10]
     python sec.py section CAT 7A [--form 10-K] [--offset 0]
+    python sec.py margins CAT DE CNH AGCO [--no-mdna] [--xlsx comps.xlsx]
+    python sec.py ev CAT DE AGCO [--prices CAT=561.31:573.73,DE=...] [--as-of 2026-11-27] [--xlsx comps.xlsx]
 
 Prints Markdown. The SEC contact line comes from SEC_EDGAR_USER_AGENT, or
 else from user_agent.txt next to this file (written when the Skill zip is
@@ -20,6 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(1, str(HERE.parents[2]))   # in the repository, tools.py and analysis.py sit at the root
 if not os.environ.get("SEC_EDGAR_USER_AGENT") and (HERE / "user_agent.txt").exists():
     os.environ["SEC_EDGAR_USER_AGENT"] = (HERE / "user_agent.txt").read_text(encoding="utf-8").strip()
 # The sandbox is fresh each conversation: keep edgartools' cache in a writable temp folder.
@@ -42,9 +45,28 @@ def main() -> int:
     p = sub.add_parser("peers"); p.add_argument("tickers", nargs="+")
     p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--limit", type=int, default=10)
     p = sub.add_parser("section"); p.add_argument("ticker"); p.add_argument("item"); p.add_argument("--form", default="10-K"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
+    p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
+    p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
     try:
         tools.configure()
+        if a.cmd in ("margins", "ev"):
+            import analysis
+            if a.cmd == "margins":
+                out, data = analysis.ebitda_margin_bridge(a.tickers, not a.no_mdna)
+            else:
+                prices = {}
+                for part in filter(None, a.prices.split(",")):
+                    t, _, v = part.partition("=")
+                    now_, _, then_ = v.partition(":")
+                    prices[t.strip().upper()] = [float(now_), float(then_)]
+                out, data = analysis.ev_bridge(a.tickers, prices, a.as_of)
+            if a.xlsx:
+                analysis.to_xlsx(a.xlsx, {"EBITDA margin bridge" if a.cmd == "margins" else "EV bridge": data})
+                out += f"\n\nSpreadsheet written: {a.xlsx}"
+            sys.stdout.reconfigure(encoding="utf-8")
+            print(out)
+            return 0
         out = {
             "search": lambda: tools.search_company(a.query),
             "profile": lambda: tools.get_gpc_business_profile(a.ticker, a.max_chars, a.risk_offset),

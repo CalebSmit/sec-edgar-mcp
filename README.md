@@ -14,6 +14,8 @@ sec.gov link. Use it to trace any figure to the filing.
 
 | Tool | What it returns |
 |---|---|
+| `explain_ebitda_margin_change(tickers)` | For a whole comp set: LTM EBITDA margin now vs a year earlier, a basis-point bridge whose parts add up (gross margin, SG&A, R&D, other operating items, D&A), the lines inside "other operating items" (impairments, restructuring, gains), 8-K events of the last 13 months (acquisitions, impairments, restatement warnings), and management's own MD&A explanation from the 10-Q and the 10-K. |
+| `explain_ev_change(tickers, prices)` | For a comp set: EV a year ago vs now, split into share price, share count, debt, cash and NCI/preferred (adding up to the change), and into EBITDA growth vs change in the EV/EBITDA multiple. Pass prices from your market data; without them it tries Yahoo Finance's unofficial endpoint and says so. |
 | `search_company(query)` | A company by name, ticker or CIK: SIC code and industry, fiscal year-end, filer category, and the latest three 10-K, 10-Q and 8-K filings with links. |
 | `get_gpc_business_profile(ticker)` | Item 1 (Business) and Item 1A (Risk Factors) from the latest 10-K, for judging comparability. Long sections page with `risk_offset`. |
 | `get_financial_statements(ticker, years=3)` | Income statement, balance sheet and cash flow statement **as the company reported them** (its own lines and labels) for up to 10 years, joined across 10-Ks. Also year-to-date figures from the latest 10-Q, and an LTM column (fiscal year + current YTD − prior YTD). |
@@ -32,7 +34,30 @@ Example prompts in Claude.ai:
 > Pull AGCO's statements for five years and LTM, then search its latest 10-K
 > for restructuring and impairment charges I might add back to EBITDA.
 
+> Here's our comp set for the subject: CAT, DE, CNH, AGCO, TEX, OSK. Why did each one's EBITDA margin
+> move over the last year? Then explain their EV changes; prices are CAT 561.31 now vs 573.73 a year ago, ...
+
 ### How the figures are built (read this before relying on them)
+
+- **LTM** comes from each company's own XBRL statements: the fiscal year in the
+  10-K, plus this year's YTD, minus last year's YTD from the latest 10-Q. It is
+  compared with the filing for the same fiscal period a year earlier.
+- **EBITDA** is reported operating income plus D&A from the cash flow
+  statement, unadjusted. D&A is the combined line if there is one; otherwise it
+  is depreciation plus amortization of intangibles. Taking depreciation alone
+  understated AGCO's D&A. Companies without an operating income line use
+  pretax income plus interest expense, and the output says so.
+- **Signs:** filers differ. Caterpillar shows costs as positive numbers and
+  Terex's 10-Q as negative. Each statement is normalized to costs-positive
+  before anything is compared.
+- **Other operating items** lists its actual lines from both years. A one-off
+  charge a year ago, such as AGCO's $369.5M of impairments, is often the whole
+  story. A last line states anything the listed lines don't explain.
+- **EV** = price x cover-page shares + debt (short-term, current portion and
+  long-term, never counting the current portion twice; operating leases
+  excluded) + preferred + noncontrolling interest - cash and marketable
+  securities. Cover-page shares are checked against the balance sheet's count.
+  Captive finance debt is included; adjust if your convention excludes it.
 
 - **Statements are as reported.** They are built from the XBRL statements
   in the company's own 10-Ks, not the SEC's pooled "company facts". In

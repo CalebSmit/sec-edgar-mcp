@@ -37,8 +37,8 @@ from starlette.responses import JSONResponse, PlainTextResponse  # noqa: E402
 
 import tools  # noqa: E402
 
-INSTRUCTIONS = """Live SEC EDGAR data for guideline public company (GPC) valuation work: company lookup, 10-K business
-and risk text, as-reported financial statements with 10-Q year-to-date and LTM, segments and MD&A, keyword search of a
+INSTRUCTIONS = """Live SEC EDGAR data for guideline public company (GPC) valuation work: why EBITDA margins and enterprise values
+moved across a comp set, company lookup, 10-K business and risk text, as-reported financial statements with 10-Q year-to-date and LTM, segments and MD&A, keyword search of a
 filing (for EBITDA add-backs and normalization), and a side-by-side peer table. Each answer is fetched from sec.gov when
 asked and ends with a Source block (company, CIK, form, filing date, accession number, sec.gov URL). Cite that block when
 you use a figure, and never fill a figure the tools did not return. USD figures are in millions unless marked."""
@@ -120,6 +120,29 @@ async def get_filing_section(ticker: str, item: str, form: str = "10-K", offset:
     """Any item from the latest 10-K or 10-Q by number, e.g. "7A" (market risk), "8" (financial statements and notes),
     "2" (properties), "3" (legal proceedings). Pass offset to page through a long item."""
     return await _run(tools.get_filing_section, ticker, item, form, offset, max_chars)
+
+
+@mcp.tool(annotations=READ)
+async def explain_ebitda_margin_change(tickers: list[str], include_mdna: bool = True) -> str:
+    """Why each company's EBITDA margin moved over the past year, for a whole comp set (up to 20 tickers) in one call.
+    For each: LTM EBITDA and margin now vs the same period a year earlier, a basis-point bridge (gross margin, SG&A,
+    R&D, other operating items, D&A) whose parts add up to the change, the actual lines inside "other operating
+    items" (impairments, restructuring, gains on sales), 8-K events of the last 13 months (acquisitions, impairments,
+    restructurings, and any non-reliance / restatement warning), and the MD&A sentences where management explains
+    margins, from both the latest 10-Q and the 10-K. Takes about 20 seconds per company; run the whole set at once."""
+    import analysis
+    return await _run(lambda: analysis.ebitda_margin_bridge(tickers, include_mdna)[0])
+
+
+@mcp.tool(annotations=READ)
+async def explain_ev_change(tickers: list[str], prices: dict[str, list[float]] | None = None, as_of: str | None = None) -> str:
+    """Why each company's enterprise value moved over the past year, for a comp set: EV a year ago vs now, split
+    into share price, share count, debt, cash and NCI/preferred effects (they add up to the change), and into LTM
+    EBITDA growth vs change in the EV/EBITDA multiple. prices = {"TICKER": [price_now, price_a_year_ago]} from the
+    firm's market data (Capital IQ, FactSet); if omitted, Yahoo Finance's unofficial endpoint is tried and the
+    output says so. as_of = "YYYY-MM-DD" for the later price date (default today)."""
+    import analysis
+    return await _run(lambda: analysis.ev_bridge(tickers, prices, as_of)[0])
 
 
 # ---------- HTTP: health check and auth ----------

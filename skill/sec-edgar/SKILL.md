@@ -1,6 +1,6 @@
 ---
 name: sec-edgar
-description: Live SEC EDGAR data for valuation work - 10-K/10-Q/8-K text, as-reported statements with LTM, segments, filing keyword search and guideline public company peer tables, each with its source filing.
+description: Live SEC EDGAR data for valuation comp sets - why EBITDA margins and EVs moved, as-reported statements with LTM, segments, filing text search and peer tables, each with its source filing.
 ---
 
 # SEC EDGAR for guideline public company (GPC) research
@@ -13,8 +13,35 @@ current. Prefer it over web search for anything in an SEC filing.
 ## Setup (once per conversation)
 
 ```bash
-pip install -q edgartools 2>/dev/null || pip install -q --break-system-packages edgartools
+pip install -q edgartools openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools openpyxl
 ```
+
+## Why did margins or EV move across a comp set?
+
+The two questions analysts ask most. Run the whole comp set in one command:
+
+```bash
+python scripts/sec.py margins CAT DE CNH AGCO TEX OSK --xlsx margin_bridge.xlsx
+python scripts/sec.py ev CAT DE CNH AGCO --prices CAT=NOW:YEAR_AGO,DE=NOW:YEAR_AGO --xlsx ev_bridge.xlsx
+```
+
+- `margins` compares LTM EBITDA margin with the same period a year earlier and splits the change in basis points
+  (gross margin, SG&A, R&D, other operating items, D&A; the parts add up). It names the lines inside "other
+  operating items", lists 8-K events of the last 13 months, and quotes MD&A from the 10-Q and the 10-K.
+  About 20 seconds a company. Use `--no-mdna` for a shorter answer.
+- `ev` splits the EV change into share price, share count, debt, cash and NCI/preferred, and into EBITDA growth
+  vs multiple change. **Ask the user for prices** (now and a year ago, from Capital IQ, FactSet or Bloomberg) and
+  pass them as `TICKER=now:year_ago` (numbers only, e.g. `CAT=561.31:573.73`). Without them it tries Yahoo Finance's unofficial endpoint and says so; never
+  present those prices as authoritative.
+
+Answering "why", in this order:
+1. Lead with the comp-set table, then one short paragraph per company.
+2. Say which bridge part drove the change (e.g. "-314 bps from gross margin").
+3. Explain it only with what the output shows: the named lines (an impairment a year ago, restructuring), the
+   8-K events (an acquisition explains revenue growth and new debt), and MD&A sentences, quoted with the filing.
+4. If the output does not explain a move, say so. Never invent a reason.
+5. If any company shows a NON-RELIANCE 8-K, warn first: its figures may be restated.
+6. Offer the spreadsheet (`--xlsx`) and give it to the user as a file to download.
 
 ## Commands
 
@@ -44,7 +71,8 @@ table for ten tickers takes about half a minute.
 - Figures are USD millions unless marked. Statements are as reported in the
   10-Ks, not normalized; add-backs are the analyst's call.
 - If a command says it cannot reach sec.gov, tell the user a Claude.ai Owner
-  must allow `www.sec.gov` and `data.sec.gov` under network egress; do not
+  must allow `www.sec.gov` and `data.sec.gov` under network egress (and
+  `query1.finance.yahoo.com` only if prices are not supplied); do not
   fall back to guessing.
 - Long text sections end with an offset to read further; read on only if
   the question needs it.

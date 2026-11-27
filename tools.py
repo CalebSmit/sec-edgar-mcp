@@ -482,22 +482,19 @@ def _peer_row(t: str) -> tuple[list[str], str]:
     gp = pick(inc, concepts=("GrossProfit",))
     if gp is None:
         cogs = pick(inc, std=("CostOfGoodsAndServicesSold",))
-        gp = rev0 - cogs if is_num(rev0) and is_num(cogs) else None
+        gp = rev0 - abs(cogs) if is_num(rev0) and is_num(cogs) else None
         if gp is not None:
             notes.append("gross margin is total revenue less cost of revenue (no gross profit line is reported)")
     oi = fin.get_operating_income(0)
     if not is_num(oi):
         notes.append("no operating income line in the income statement, so no operating margin")
-    da = pick(cf, std=("DepreciationExpense",), concepts=("DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
-                                                          "DepreciationAmortizationAndAccretionNet"))
-    if da is None:   # a company-specific tag: take the first line labelled depreciation and amortization, and say which
-        cols = [x for x in cf.columns if str(x).endswith("(FY)")]
-        for _, r in cf.iterrows():
-            lab = str(r.get("label", ""))
-            if re.search(r"depreciation", lab, re.I) and re.search(r"amorti", lab, re.I) and cols and is_num(r.get(cols[0])):
-                da = r[cols[0]]
-                notes.append(f'D&A is the line "{lab}"')
-                break
+    # One D&A rule for every tool (analysis.da_line): a combined line, else depreciation + amortization
+    # of intangibles. Taking depreciation alone understated AGCO's D&A.
+    import analysis
+    cols = [x for x in cf.columns if str(x).endswith("(FY)")]
+    da, da_lab = analysis.da_line(cf, cols[0]) if cols else (None, "")
+    if da_lab and not re.fullmatch(r"(?i)depreciation,? (depletion )?and amortization", da_lab.strip()):
+        notes.append(f'D&A = "{da_lab}"')
     capex = fin.get_capital_expenditures(0)
     g = rev0 / rev1 - 1 if is_num(rev0) and is_num(rev1) and rev1 else None
     fye = str(getattr(c, "fiscal_year_end", "") or "")
