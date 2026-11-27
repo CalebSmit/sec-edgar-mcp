@@ -659,7 +659,10 @@ def primary_html_text(f) -> str:
     raw = download_file(f"{f.base_dir}/{pd_}", as_text=False)
     raw = raw if isinstance(raw, bytes) else str(raw).encode("utf-8")
     raw = re.sub(rb"(?i)<(p|div|tr|br|li|h[1-6]|table)\b", lambda m: b"\n\n<" + m.group(1), raw)
-    text = lxml.html.fromstring(raw).text_content()
+    tree = lxml.html.fromstring(raw)
+    for el in tree.xpath("//head|//title|//script|//style"):      # the page title is a print-job name
+        el.drop_tree()
+    text = tree.text_content()
     text = re.sub(r"[ \t\r\f\v\xa0]+", " ", text)
     return re.sub(r"\n\s*\n(\s*\n)+", "\n\n", text)
 

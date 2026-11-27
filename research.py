@@ -78,13 +78,20 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
                 offset: int = 0, max_chars: int = 15000) -> str:
     c = company(ticker)
     f = pick_filing(c, form, which)
-    try:
-        doc = tools.parsed(f)
-    except Exception:
-        doc = None
-    head = [f"## {c.name}: {f.form} filed {f.filing_date}" + (f" (period {tools.period(f)})" if tools.period(f) else ""), ""]
-    head += _contents(f, doc) + [""]
     sec = (section or "").strip()
+    # A proxy or registration statement has no item structure, and parsing it or listing its attachments
+    # downloads the whole submission (Starbucks' DEF 14A: 128 s). Read its primary document instead, unless
+    # an exhibit is asked for.
+    core = str(f.form).upper().startswith(tools.CORE_FORMS)
+    doc = None
+    if core or sec.upper().startswith("EX-") or (sec and sec.lower() != "full"):
+        try:
+            doc = tools.parsed(f)
+        except Exception:
+            doc = None
+    head = [f"## {c.name}: {f.form} filed {f.filing_date}" + (f" (period {tools.period(f)})" if tools.period(f) else ""), ""]
+    head += (_contents(f, doc) if core or sec.upper().startswith("EX-") else
+             ["_Search it with footnotes (--form \"" + f.form + "\"); ask for an exhibit by name (--section EX-...) to list them._"]) + [""]
     text, label = "", "Document"
     if sec.upper().startswith("EX-"):
         for a in f.attachments:
@@ -101,7 +108,7 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
         if not text:
             raise UserError(f"{want} not found. " + (" ".join(_contents(f, doc)) or "This form has no item structure; read it without a section."))
     else:
-        text = f.text() or ""
+        text = tools.full_text(f) if not core else (f.text() or "")
         label = "Full document" if sec else "Document (from the start; use section= for an item or exhibit)"
     part, note = window(text, offset, max_chars)
     return "\n".join(head + [f"### {label}", "", part, "", note]) + source(c, f)
