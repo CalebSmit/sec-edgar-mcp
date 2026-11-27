@@ -5,8 +5,9 @@ description: Live SEC EDGAR data for valuation comp sets - why EBITDA margins an
 
 # SEC EDGAR for guideline public company (GPC) research
 
-Use this whenever the user asks about a US public company's SEC filings,
-financial statements, segments, risk factors, footnotes, or comparable
+Use this whenever the user asks anything about a US public company that its
+SEC filings could answer: financials, notes, debt, segments, risks,
+management's explanations, deals, executive pay, ownership, comparable
 companies. It fetches from sec.gov at the moment you run it, so it is always
 current. Prefer it over web search for anything in an SEC filing.
 
@@ -43,23 +44,53 @@ Answering "why", in this order:
 5. If any company shows a NON-RELIANCE 8-K, warn first: its figures may be restated.
 6. Offer the spreadsheet (`--xlsx`) and give it to the user as a file to download.
 
-## Commands
+## Any other question: which command
 
-Run from this skill's folder; each prints Markdown ending in a Source block.
+Anything a company has filed can be answered. Pick the narrowest command that
+fits, run several in one step for a comp set, and combine them. Each prints
+Markdown ending in a Source block. Run from this skill's folder.
 
-| Need | Command |
+**Find and read**
+
+| Question | Command |
 |---|---|
-| Find a company (name, ticker or CIK): SIC, industry, fiscal year-end, latest filings | `python scripts/sec.py search "caterpillar"` |
-| Comparability: Item 1 Business and Item 1A Risk Factors of the latest 10-K | `python scripts/sec.py profile CAT` (more risks: `--risk-offset N`) |
-| Statements as reported, N years, plus 10-Q YTD and LTM | `python scripts/sec.py financials CAT --years 5` |
-| Revenue by segment, geography, product, then MD&A | `python scripts/sec.py segments CAT` |
-| Find add-backs and normalization items in a filing | `python scripts/sec.py footnotes CAT "restructuring" --form 10-K` (8-K includes the press release) |
-| Peer table: SIC, FYE, revenue, growth, margins, D&A, CapEx | `python scripts/sec.py peers CAT DE CNH AGCO` |
-| List filings of a form | `python scripts/sec.py filings CAT --form 8-K` |
-| Any item by number (7A, 8, 2, 3...) | `python scripts/sec.py section CAT 7A` |
+| Who is this company? SIC, fiscal year-end, latest filings | `python scripts/sec.py search "oshkosh"` |
+| What filings exist? (any form: 8-K, DEF 14A, S-4, 4, SC 13D, 20-F) | `python scripts/sec.py filings OSK --form 8-K --limit 20` |
+| Read any filing, latest or past, and its exhibits | `python scripts/sec.py read OSK --form 10-K --which 2024 --section 7` |
+| The earnings press release | `python scripts/sec.py read CAT --form 8-K --which 2026-10-29 --section EX-99.1` (find the date with `filings`, Item 2.02) |
+| Where does a filing mention X? (any form, any year) | `python scripts/sec.py footnotes OSK "chief executive" --form "DEF 14A"` (add `--which 2024` for a past one) |
+| Which companies or filings mention X at all? | `python scripts/sec.py fulltext "tariff refund" --tickers AGCO,CAT,DE --forms 10-Q --start 2026-01-01` |
 
-Run several commands in one step when you need several companies; a peer
-table for ten tickers takes about half a minute.
+`--which` takes `previous`, a fiscal year (`2024`), a period or filing date
+(`2025-09-30`), or an accession number. Without it: the latest.
+
+**Numbers**
+
+| Question | Command |
+|---|---|
+| Full statements as reported, up to 10 years, plus YTD and LTM | `python scripts/sec.py financials OSK --years 5` |
+| A note: debt terms and maturities, leases, taxes, acquisitions, pensions, revenue breakdown, commitments | `python scripts/sec.py notes OSK debt` (list them: `notes OSK`) |
+| Any tagged figure in a filing: backlog ("remaining performance obligation"), buybacks, tax rate, warranty, goodwill | `python scripts/sec.py facts OSK "repurchase"` |
+| One figure over many years or quarters, each value with its filing | `python scripts/sec.py history OSK Revenues` (`--quarterly`) |
+| Segments, geography, products, then MD&A | `python scripts/sec.py segments OSK` |
+| Business description and risk factors (comparability) | `python scripts/sec.py profile OSK` |
+| Peer table: SIC, FYE, revenue, growth, margins, D&A, CapEx | `python scripts/sec.py peers CAT DE CNH AGCO` |
+| Any item by number (7A market risk, 3 legal, 2 properties) | `python scripts/sec.py section OSK 7A` |
+
+**Common valuation questions, mapped**
+
+- *Customer concentration, end markets, competitors:* `profile`, then `footnotes` for "customer" / "concentration".
+- *Debt: amount, rates, maturities, covenants:* `notes X debt`, then `footnotes X "covenant"`.
+- *Acquisitions or divestitures and what was paid:* `notes X acquisitions`, `filings X --form 8-K` (Item 2.01).
+- *Non-recurring items for normalization:* `footnotes X "restructuring"`, `"impairment"`, `"litigation"`, and the 8-K press release's non-GAAP reconciliation (`read ... --section EX-99.1`).
+- *Executive pay, board, ownership:* `read X --form "DEF 14A"` with `footnotes` for "summary compensation".
+- *Guidance and outlook:* the latest 8-K Item 2.02 press release, and `footnotes X "outlook"` in the 10-Q.
+- *Leases, pensions, contingencies (EV adjustments):* `notes X leases`, `notes X pension`, `notes X commitments`.
+- *Share count history, buybacks, dividends:* `history X CommonStockSharesOutstanding`, `facts X "repurchase"`, `history X PaymentsOfDividends`.
+
+A figure that is not tagged (headcount, store count, backlog at some
+companies) is in the text: use `footnotes` or `read`. If nothing answers the
+question, say so; never fill it in.
 
 ## Rules
 
@@ -71,7 +102,7 @@ table for ten tickers takes about half a minute.
 - Figures are USD millions unless marked. Statements are as reported in the
   10-Ks, not normalized; add-backs are the analyst's call.
 - If a command says it cannot reach sec.gov, tell the user a Claude.ai Owner
-  must allow `www.sec.gov` and `data.sec.gov` under network egress (and
+  must allow `www.sec.gov`, `data.sec.gov` and `efts.sec.gov` (full-text search) under network egress (and
   `query1.finance.yahoo.com` only if prices are not supplied); do not
   fall back to guessing.
 - Long text sections end with an offset to read further; read on only if

@@ -92,12 +92,14 @@ async def get_segment_and_mda(ticker: str, max_chars: int = 15000, offset: int =
 
 
 @mcp.tool(annotations=READ)
-async def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K", max_matches: int = 8) -> str:
+async def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K", max_matches: int = 8,
+                                  which: str | None = None) -> str:
     """Search the latest filing of filing_type (10-K, 10-Q or 8-K; for an 8-K the press-release exhibits are
     included) for a term such as "restructuring", "stock-based compensation", "non-GAAP", "impairment",
     "acquisition", "litigation" or "one-time". Returns each matching paragraph with the paragraphs around it,
-    to find EBITDA add-backs and normalization adjustments."""
-    return await _run(tools.search_filing_footnotes, ticker, keyword, filing_type, max_matches)
+    to find EBITDA add-backs and normalization adjustments. Works on any form (DEF 14A for executive pay, S-4,
+    20-F...). which: a past filing ("2024", "previous", a date or an accession number); default the latest."""
+    return await _run(tools.search_filing_footnotes, ticker, keyword, filing_type, max_matches, which)
 
 
 @mcp.tool(annotations=READ)
@@ -143,6 +145,59 @@ async def explain_ev_change(tickers: list[str], prices: dict[str, list[float]] |
     output says so. as_of = "YYYY-MM-DD" for the later price date (default today)."""
     import analysis
     return await _run(lambda: analysis.ev_bridge(tickers, prices, as_of)[0])
+
+
+@mcp.tool(annotations=READ)
+async def read_filing(ticker: str, form: str = "10-K", which: str | None = None, section: str | None = None,
+                      offset: int = 0, max_chars: int = 15000) -> str:
+    """Read any filing of any form (10-K, 10-Q, 8-K, DEF 14A proxy, S-1, S-4, 20-F, 6-K, 425...), latest or past.
+    which: None (latest), "previous", a fiscal year ("2024"), a period or filing date ("2025-09-30"), or an accession
+    number. section: an item ("7", "1A", "Part II, Item 1A"), an exhibit ("EX-99.1" = an 8-K's press release,
+    "EX-21" = subsidiaries), or "full". Without a section it lists the filing's items and exhibits and starts reading
+    from the top. Pass offset to page through long text."""
+    import research
+    return await _run(research.read_filing, ticker, form, which, section, offset, max_chars)
+
+
+@mcp.tool(annotations=READ)
+async def get_notes(ticker: str, note: str | None = None, form: str = "10-K", which: str | None = None,
+                    offset: int = 0, max_chars: int = 15000) -> str:
+    """Notes to the financial statements of a 10-K or 10-Q (latest or past via which). Without note: the list of notes.
+    With note = a number or words from a title ("debt", "leases", "income taxes", "acquisitions", "revenue",
+    "segment", "commitments", "pension", "goodwill"): that note in full, with its tables."""
+    import research
+    return await _run(research.get_notes, ticker, note, form, which, offset, max_chars)
+
+
+@mcp.tool(annotations=READ)
+async def find_facts(ticker: str, keyword: str, form: str = "10-K", which: str | None = None, limit: int = 40) -> str:
+    """Every figure tagged in a filing's XBRL whose label or concept matches a word: e.g. "remaining performance
+    obligation" (backlog), "repurchase", "effective tax rate", "operating lease", "goodwill", "warranty",
+    "unrecognized tax", "maturities". Values with periods and breakdowns. For figures only in the text (headcount,
+    store counts), use search_filing_footnotes."""
+    import research
+    return await _run(research.find_facts, ticker, keyword, form, which, limit)
+
+
+@mcp.tool(annotations=READ)
+async def fact_history(ticker: str, concept: str, period: str = "annual", limit: int = 12) -> str:
+    """One tagged figure over many years or quarters (period="annual" or "quarterly"), each value with the filing
+    it came from; where a period was restated, the latest filed value. concept: an XBRL name
+    ("RevenueFromContractWithCustomerExcludingAssessedTax", "ShareBasedCompensation", "PaymentsForRepurchaseOfCommonStock")
+    or a word ("dividends"). Tags that mean the same thing (Revenues and its ASC 606 successor) are merged."""
+    import research
+    return await _run(research.fact_history, ticker, concept, period, limit)
+
+
+@mcp.tool(annotations=READ)
+async def search_edgar(query: str, tickers: list[str] | None = None, forms: list[str] | None = None,
+                       start_date: str | None = None, end_date: str | None = None, limit: int = 20) -> str:
+    """Full-text search of EDGAR filings since 2001: which filings mention a phrase, optionally only for some
+    tickers (a comp set), forms and dates ("YYYY-MM-DD"). E.g. "tariff refund" across the comp set's 10-Qs this
+    year, or "going concern". Returns filings with links; read the passage with search_filing_footnotes using
+    which=<accession number>."""
+    import research
+    return await _run(research.search_edgar, query, tickers, forms, start_date, end_date, limit)
 
 
 # ---------- HTTP: health check and auth ----------

@@ -3,7 +3,7 @@
     python build_skill.py --user-agent "Your Name you@yourfirm.com"
 
 The zip holds skill/sec-edgar/ (SKILL.md and scripts/sec.py), copies of
-tools.py and analysis.py, and user_agent.txt with the contact line the SEC requires. The
+tools.py, analysis.py and research.py, and user_agent.txt with the contact line the SEC requires. The
 contact line goes only into the zip: dist/ is git-ignored.
 """
 import argparse
@@ -34,6 +34,7 @@ def main() -> int:
         z.write(SKILL / "scripts" / "sec.py", "sec-edgar/scripts/sec.py")
         z.write(ROOT / "tools.py", "sec-edgar/scripts/tools.py")
         z.write(ROOT / "analysis.py", "sec-edgar/scripts/analysis.py")
+        z.write(ROOT / "research.py", "sec-edgar/scripts/research.py")
         z.writestr("sec-edgar/scripts/user_agent.txt", a.user_agent.strip() + "\n")
     print(f"{a.out}  ({a.out.stat().st_size / 1024:.0f} KB)")
     return 0

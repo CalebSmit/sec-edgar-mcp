@@ -1,0 +1,326 @@
+"""General-purpose access to anything in a company's filings.
+
+The other tools answer specific questions (statements, segments, peers, margin
+and EV bridges). These answer the rest: any filing (not just the latest), its
+items and exhibits, the notes to the financial statements, any tagged XBRL
+figure in a filing or over the years, and full-text search across EDGAR.
+"""
+from __future__ import annotations
+
+import re
+import urllib.parse
+from datetime import date
+
+import tools
+from tools import UserError, clean_text, company, is_num, md_table, source, window
+
+ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
+
+
+# ---------- choosing a filing ----------
+def pick_filing(c, form: str = "10-K", which: str | None = None):
+    """The filing to read: the latest of a form, or the one named by `which`.
+
+    which: None or "latest"; an accession number ("0000880266-26-000077"); a fiscal year
+    ("2024": the filing whose period of report falls in 2024, latest filed); a period or
+    filing date ("2025-09-30" or "2025-10-31"); or "previous" (the one before the latest).
+    """
+    w = (which or "latest").strip()
+    if ACCESSION.match(w):
+        from edgar import find
+        f = find(w)
+        if f is None:
+            raise UserError(f"No filing with accession number {w}.")
+        return f
+    fl = c.get_filings(form=form.upper().strip())
+    if fl is None or not len(fl):
+        raise UserError(f"{c.name} has no {form} on EDGAR.")
+    items = list(fl.head(60))
+    if w == "latest":
+        return items[0]
+    if w == "previous":
+        if len(items) < 2:
+            raise UserError(f"{c.name} has only one {form}.")
+        return items[1]
+    by_period = [f for f in items if str(f.period_of_report or "").startswith(w)]
+    by_filed = [f for f in items if str(f.filing_date).startswith(w)]
+    hit = (by_period or by_filed)
+    if not hit:
+        have = ", ".join(f"{f.period_of_report} (filed {f.filing_date})" for f in items[:8])
+        raise UserError(f"No {form} of {c.name} for {w}. Recent ones: {have}.")
+    return hit[0]
+
+
+def _contents(f, doc) -> list[str]:
+    out = []
+    items = getattr(doc, "items", None) if doc is not None else None
+    if items:
+        out.append("**Items:** " + ", ".join(items))
+    ex = []
+    try:
+        for a in f.attachments:
+            dt = str(getattr(a, "document_type", "") or "")
+            desc_ = str(getattr(a, "description", "") or "")
+            if dt and dt != f.form and dt.upper().startswith("EX-") and not dt.upper().startswith("EX-101") and "IDEA" not in desc_.upper():
+                desc = str(getattr(a, "description", "") or "")
+                ex.append(f"{dt}{(' (' + desc + ')') if desc and desc != dt else ''}")
+    except Exception:
+        pass
+    if ex:
+        out.append("**Exhibits:** " + ", ".join(dict.fromkeys(ex)))
+    return out
+
+
+def read_filing(ticker: str, form: str = "10-K", which: str | None = None, section: str | None = None,
+                offset: int = 0, max_chars: int = 15000) -> str:
+    c = company(ticker)
+    f = pick_filing(c, form, which)
+    try:
+        doc = tools.parsed(f)
+    except Exception:
+        doc = None
+    head = [f"## {c.name}: {f.form} filed {f.filing_date}" + (f" (period {f.period_of_report})" if f.period_of_report else ""), ""]
+    head += _contents(f, doc) + [""]
+    sec = (section or "").strip()
+    text, label = "", "Document"
+    if sec.upper().startswith("EX-"):
+        for a in f.attachments:
+            if str(getattr(a, "document_type", "")).upper().startswith(sec.upper()):
+                text, label = a.text() or "", f"Exhibit {a.document_type}"
+                break
+        if not text:
+            raise UserError(f"No exhibit {sec} in this filing. " + (" ".join(_contents(f, doc)) or "It has no exhibits."))
+    elif sec and sec.lower() != "full":
+        want = sec if sec.lower().startswith(("item", "part")) else "Item " + sec
+        for key in (want, f"Part I, {want}", f"Part II, {want}"):
+            try:
+                text = str(doc[key] or "") if doc is not None else ""
+            except Exception:
+                text = ""
+            if text:
+                label = key
+                break
+        if not text:
+            raise UserError(f"{want} not found. " + (" ".join(_contents(f, doc)) or "This form has no item structure; read it without a section."))
+    else:
+        text = f.text() or ""
+        label = "Full document" if sec else "Document (from the start; use section= for an item or exhibit)"
+    part, note = window(text, offset, max_chars)
+    return "\n".join(head + [f"### {label}", "", part, "", note]) + source(c, f)
+
+
+# ---------- notes to the financial statements ----------
+def get_notes(ticker: str, note: str | None = None, form: str = "10-K", which: str | None = None,
+              offset: int = 0, max_chars: int = 15000) -> str:
+    c = company(ticker)
+    f = pick_filing(c, form, which)
+    doc = tools.parsed(f)
+    notes = list(getattr(doc, "notes", None) or [])
+    if not notes:
+        raise UserError(f"No notes could be read from {c.name}'s {f.form} filed {f.filing_date}.")
+    if not note:
+        rows = [[n.number, n.title, n.table_count or ""] for n in notes]
+        return (f"## {c.name}: notes to the financial statements, {f.form} filed {f.filing_date}\n\n"
+                + md_table(["Note", "Title", "Tables"], rows)
+                + "\n\n_Read one with note= its number or a word from its title (\"debt\", \"leases\", \"income taxes\")._" + source(c, f))
+    key = str(note).strip()
+    pick = None
+    if key.isdigit():
+        pick = next((n for n in notes if str(n.number) == key), None)
+    if pick is None:
+        words = key.lower().split()
+        scored = [(sum(w in n.title.lower() for w in words), -len(n.title), n) for n in notes]
+        scored = [x for x in scored if x[0] > 0]
+        pick = max(scored, key=lambda x: (x[0], x[1]))[2] if scored else None
+    if pick is None:
+        raise UserError(f'No note matching "{note}". Notes: ' + "; ".join(f"{n.number} {n.title}" for n in notes))
+    part, nt = window(pick.to_markdown(), offset, max_chars)
+    return f"## {c.name}: {f.form} filed {f.filing_date}\n\n{part}\n\n{nt}" + source(c, f)
+
+
+# ---------- tagged figures in one filing ----------
+def _fmt(v, unit: str) -> str:
+    u = (unit or "").lower()
+    if not is_num(v):
+        return str(v)
+    if u in ("usd", "iso4217:usd") and abs(v) >= 1e5:
+        return f"${v / 1e6:,.1f}M"
+    if "pure" in u or u in ("percent",):
+        return f"{v:.4g}" + (f" ({v * 100:.1f}%)" if abs(v) <= 1.5 else "")
+    if "shares" in u and abs(v) >= 1e5:
+        return f"{v / 1e6:,.2f}M shares"
+    return f"{v:,.4g} {unit}".strip()
+
+
+def find_facts(ticker: str, keyword: str, form: str = "10-K", which: str | None = None, limit: int = 40) -> str:
+    kw = (keyword or "").strip()
+    if len(kw) < 3:
+        raise UserError("Give a keyword of three characters or more (for example backlog, employees, repurchase).")
+    c = company(ticker)
+    f = pick_filing(c, form, which)
+    xb = f.xbrl()
+    if xb is None:
+        raise UserError(f"{c.name}'s {f.form} filed {f.filing_date} has no XBRL data.")
+    pat = re.compile(re.escape(kw).replace(r"\ ", r"[\s_-]*"), re.I)
+    hits = []
+    for x in xb.facts.query().execute():
+        in_label = bool(pat.search(" ".join(str(x.get(k) or "") for k in ("label", "original_label"))))
+        in_name = bool(pat.search(re.sub(r"(?<!^)(?=[A-Z])", " ", str(x.get("concept", "")).split(":")[-1])))
+        if in_label or in_name:
+            x = dict(x, _rank=0 if in_label else 1)
+            hits.append(x)
+    if not hits:
+        raise UserError(f'No tagged figure in this filing matches "{kw}". Many figures (headcount, backlog, store counts) are only '
+                        f'in the text: use search_filing_footnotes. For backlog, also try "remaining performance obligation".')
+    # a match in the figure's label (what the filing calls it) ranks above a match inside a concept name:
+    # "employees" otherwise led with EmployeeServiceShareBasedCompensation... tags
+    hits.sort(key=lambda x: (x["_rank"], bool(x.get("is_dimensioned")), str(x.get("concept")), str(x.get("period_end") or x.get("period_instant"))))
+    seen, rows = set(), []
+    for x in hits:
+        per = x.get("period_instant") or f"{x.get('period_start')} to {x.get('period_end')}"
+        dims = x.get("full_dimension_label") or ""
+        k = (x.get("concept"), per, dims)
+        if k in seen:
+            continue
+        seen.add(k)
+        rows.append([x.get("label") or x.get("concept"), str(x.get("concept")).split(":")[-1], per,
+                     _fmt(x.get("numeric_value") if is_num(x.get("numeric_value")) else x.get("value"), str(x.get("unit_ref") or "")), dims])
+        if len(rows) >= max(1, min(int(limit or 40), 150)):
+            break
+    more = f" (first {len(rows)} shown)" if len(seen) < len(hits) or len(rows) >= limit else ""
+    return (f'## "{kw}" in {c.name}\'s {f.form} filed {f.filing_date}: tagged figures{more}\n\n'
+            + md_table(["Label", "Concept", "Period", "Value", "Breakdown"], rows)
+            + "\n\n_Values as tagged in the filing's XBRL, label matches first. If none of these is what you meant, the figure "
+              "is probably only in the text: use search_filing_footnotes._"
+            + source(c, f))
+
+
+# ---------- one figure over the years ----------
+def _companyfacts(cik: int) -> dict:
+    from edgar.httprequests import download_json
+    return download_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json")
+
+
+# Tags that mean the same thing. Companies moved between them (most to RevenueFromContractWithCustomer... in
+# 2018 under ASC 606), so a series on one tag alone stops: Oshkosh's "Revenues" ended in 2018.
+SYNONYMS = [
+    ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax",
+     "SalesRevenueNet", "SalesRevenueGoodsNet"],
+    ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"],
+    ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"],
+    ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
+    ["LongTermDebt", "LongTermDebtAndCapitalLeaseObligations"],
+    ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
+]
+
+
+def fact_history(ticker: str, concept: str, period: str = "annual", limit: int = 12) -> str:
+    """One XBRL concept over time, from the SEC's company facts, each value with the filing it came from.
+
+    Where a period was reported more than once (a later 10-K restating it), the latest filed value is
+    shown. This is one tagged concept, not a standardized line: companies switch concepts (Revenues to
+    RevenueFromContractWithCustomer...), so check the candidates list when a series stops.
+    """
+    c = company(ticker)
+    data = _companyfacts(c.cik).get("facts", {})
+    q = (concept or "").strip().split(":")[-1]
+    if not q:
+        raise UserError("Give a concept name or a word (for example Revenues, backlog, ShareBasedCompensation).")
+    cands = []
+    for tax, concepts in data.items():
+        for name, body in concepts.items():
+            label = body.get("label") or ""
+            n_points = sum(len(v) for v in body.get("units", {}).values())
+            latest = max((p.get("filed", "") for v in body.get("units", {}).values() for p in v), default="")
+            exact = name.lower() == q.lower()
+            if exact or q.lower() in name.lower() or q.lower() in label.lower():
+                cands.append((exact, latest, n_points, tax, name, label, body))
+    if not cands:
+        raise UserError(f'{c.name} has never tagged a concept matching "{concept}".')
+    cands.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    exact, latest, _, tax, name, label, body = cands[0]
+    group = next((g for g in SYNONYMS if name in g), None)
+    merged = [name]
+    if group:   # merge the same item's other tags into one series; each row says which tag it came from
+        bodies = [(name, body)]
+        for t2, concepts in data.items():
+            for n2, b2 in concepts.items():
+                if n2 in group and n2 != name:
+                    bodies.append((n2, b2))
+                    merged.append(n2)
+    else:
+        bodies = [(name, body)]
+    quarterly = period.lower().startswith("q")
+    rows_by_period = {}
+    for tag, b_ in bodies:
+      for unit, pts in b_.get("units", {}).items():
+        for p in pts:
+            p = dict(p, tag=tag)
+            start, end = p.get("start"), p.get("end")
+            if start:
+                days = (date.fromisoformat(end) - date.fromisoformat(start)).days
+                ok = (80 <= days <= 100) if quarterly else (350 <= days <= 380)
+            else:   # instants: balance sheet figures; quarterly takes every one, annual only 10-K year ends
+                ok = True if quarterly else str(p.get("form", "")).startswith(("10-K", "20-F", "40-F")) and p.get("fp") == "FY"
+            if not ok:
+                continue
+            key = (start, end, unit)
+            if key not in rows_by_period or p.get("filed", "") > rows_by_period[key].get("filed", ""):
+                rows_by_period[key] = dict(p, unit=unit)
+    pts = sorted(rows_by_period.values(), key=lambda p: p["end"], reverse=True)[: max(1, min(int(limit or 12), 60))]
+    if not pts:
+        raise UserError(f"{name} has no {'quarterly' if quarterly else 'annual'} values; try period=" + ("annual" if quarterly else "quarterly") + ".")
+    rows = []
+    for p in pts:
+        acc = p.get("accn", "")
+        url = f"https://www.sec.gov/Archives/edgar/data/{int(c.cik)}/{acc.replace('-', '')}/{acc}-index.html" if acc else ""
+        rows.append([(p.get("start", "") + " to " if p.get("start") else "at ") + p["end"], _fmt(p.get("val"), p["unit"]),
+                     p.get("tag", name), p.get("form", ""), p.get("filed", ""), acc, url])
+    others = [f"{t}:{n} ({lab})" for e, l, _, t, n, lab, _b in cands[1:8] if n not in merged]
+    out = [f"## {c.name}: {label or name}, {'quarterly' if quarterly else 'annual'}" + (f" (tags merged: {', '.join(merged)})" if len(merged) > 1 else f" ({tax}:{name})"), "",
+           md_table(["Period", "Value", "Tag", "Form", "Filed", "Accession number", "URL"], rows), "",
+           "_From the SEC's company facts: each value as tagged, the latest filed where a period was reported more than once. "
+           "Quarterly durations are three-month periods; many companies tag Q4 only inside the annual figure._"]
+    if others:
+        out += ["", "**Other matching concepts** (pass one exactly to see it): " + "; ".join(others)]
+    return "\n".join(out) + source(c)
+
+
+# ---------- full-text search across EDGAR ----------
+def search_edgar(query: str, tickers: list[str] | None = None, forms: list[str] | None = None,
+                 start_date: str | None = None, end_date: str | None = None, limit: int = 20) -> str:
+    """EDGAR full-text search (filings since 2001). Multi-word queries are searched as a phrase unless they
+    already contain quotes or OR/AND/NOT."""
+    from edgar.httprequests import download_json
+    q = (query or "").strip()
+    if len(q) < 3:
+        raise UserError("Give a word or phrase to search for.")
+    if " " in q and '"' not in q and not re.search(r"\b(OR|AND|NOT)\b", q):
+        q = f'"{q}"'
+    params = {"q": q}
+    ciks = []
+    for t in tickers or []:
+        ciks.append(f"{int(company(t).cik):010d}")
+    if ciks:
+        params["ciks"] = ",".join(ciks)
+    if forms:
+        params["forms"] = ",".join(x.upper() for x in forms)
+    if start_date or end_date:
+        params.update({"dateRange": "custom", "startdt": start_date or "2001-01-01", "enddt": end_date or date.today().isoformat()})
+    url = "https://efts.sec.gov/LATEST/search-index?" + urllib.parse.urlencode(params)
+    d = download_json(url)
+    hits = (d.get("hits") or {}).get("hits") or []
+    total = ((d.get("hits") or {}).get("total") or {}).get("value", len(hits))
+    rows = []
+    for h in hits[: max(1, min(int(limit or 20), 100))]:
+        s = h.get("_source", {})
+        adsh, _, fname = h.get("_id", "").partition(":")
+        cik = (s.get("ciks") or [""])[0]
+        link = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{adsh.replace('-', '')}/{fname}" if cik and adsh else ""
+        rows.append([", ".join(re.sub(r"\s+\(CIK \d+\)", "", n) for n in s.get("display_names", [])), s.get("form", ""),
+                     s.get("file_date", ""), s.get("period_ending", "") or "", adsh, link])
+    filt = "; ".join(f"{k}={v}" for k, v in params.items() if k != "q")
+    return (f"## EDGAR full-text search: {q}{(' (' + filt + ')') if filt else ''}\n\n{total:,} documents match; "
+            f"{len(rows)} shown, most relevant first.\n\n"
+            + md_table(["Company", "Form", "Filed", "Period", "Accession number", "Document"], rows)
+            + "\n\n_To read the passage, use search_filing_footnotes or read_filing with which=<accession number>._")

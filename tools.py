@@ -429,12 +429,16 @@ def _filing_text(f) -> str:
     return text
 
 
-def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K", max_matches: int = 8) -> str:
+def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K", max_matches: int = 8, which: str | None = None) -> str:
     kw = (keyword or "").strip()
     if len(kw) < 3:
         raise UserError("Give a keyword of three characters or more.")
     c = company(ticker)
-    f = latest_filing(c, filing_type)
+    if which:
+        import research
+        f = research.pick_filing(c, filing_type, which)
+    else:
+        f = latest_filing(c, filing_type)
     text = _cached("text:" + f.accession_no, lambda: clean_text(_filing_text(f)))
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     pat = re.compile(re.escape(kw).replace(r"\ ", r"[\s-]+"), re.I)

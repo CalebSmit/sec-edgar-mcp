@@ -22,6 +22,11 @@ sec.gov link. Use it to trace any figure to the filing.
 | `get_segment_and_mda(ticker)` | Revenue by segment, geography and product for two years with growth, from the 10-K's XBRL, then Item 7 (MD&A). |
 | `search_filing_footnotes(ticker, keyword, filing_type="10-K")` | Every paragraph mentioning a term ("restructuring", "stock-based compensation", "non-GAAP", "impairment", "acquisition"), with the paragraphs around it. On an 8-K it searches the press release exhibits too. |
 | `compare_gpc_peers(tickers)` | Up to 15 peers side by side: SIC, fiscal year-end, revenue, growth, gross and operating margin, D&A, CapEx. Includes a source row per company, and notes on any figure that had to be calculated or is missing. |
+| `read_filing(ticker, form, which, section)` | Any filing of any form, latest or past (a year, a date, `previous` or an accession number): its items and exhibits, any item, any exhibit (an 8-K's press release is `EX-99.1`), or the whole text. |
+| `get_notes(ticker, note)` | The notes to the financial statements: the list, or one note in full with its tables (debt, leases, taxes, acquisitions, pensions, revenue). |
+| `find_facts(ticker, keyword)` | Every figure tagged in a filing matching a word: backlog ("remaining performance obligation"), buybacks, tax rate, warranty, goodwill. |
+| `fact_history(ticker, concept)` | One figure over up to 60 years or quarters, each value with its accession number. Tags that mean the same thing are merged: Oshkosh's revenue moved from `Revenues` to the ASC 606 tag in 2018, and the series would otherwise stop there. |
+| `search_edgar(query, tickers, forms, dates)` | EDGAR full-text search since 2001: which filings mention a phrase, across a comp set or all of EDGAR. |
 | `list_filings(ticker, form)` | Any form type (10-K, 10-Q, 8-K, DEF 14A, S-1, 20-F...), newest first. |
 | `get_filing_section(ticker, item, form="10-K")` | Any item by number, such as 7A (market risk), 8 (statements and notes) or 3 (legal proceedings). |
 
@@ -88,7 +93,7 @@ nothing stored, always current.
 2. **Let the sandbox reach sec.gov.** On Team or Enterprise, an Owner goes to
    **Organization settings > Capabilities** and makes sure **Code execution
    and file creation** is on. They then set network egress to **package
-   managers and specific domains** and add `www.sec.gov` and `data.sec.gov`.
+   managers and specific domains** and add `www.sec.gov`, `data.sec.gov` and `efts.sec.gov` (full-text search).
    Package managers are needed so the sandbox can `pip install edgartools`.
 3. **Add the Skill.**
    - **For everyone:** an Owner goes to **Organization settings > Plugins &

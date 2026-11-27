@@ -41,10 +41,15 @@ def main() -> int:
     p = sub.add_parser("profile"); p.add_argument("ticker"); p.add_argument("--max-chars", type=int, default=15000); p.add_argument("--risk-offset", type=int, default=0)
     p = sub.add_parser("financials"); p.add_argument("ticker"); p.add_argument("--years", type=int, default=3)
     p = sub.add_parser("segments"); p.add_argument("ticker"); p.add_argument("--max-chars", type=int, default=15000); p.add_argument("--offset", type=int, default=0)
-    p = sub.add_parser("footnotes"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--max", type=int, default=8)
+    p = sub.add_parser("footnotes"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--max", type=int, default=8); p.add_argument("--which")
     p = sub.add_parser("peers"); p.add_argument("tickers", nargs="+")
     p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--limit", type=int, default=10)
     p = sub.add_parser("section"); p.add_argument("ticker"); p.add_argument("item"); p.add_argument("--form", default="10-K"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
+    p = sub.add_parser("read"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--section"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
+    p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
+    p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
+    p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12)
+    p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
@@ -72,7 +77,13 @@ def main() -> int:
             "profile": lambda: tools.get_gpc_business_profile(a.ticker, a.max_chars, a.risk_offset),
             "financials": lambda: tools.get_financial_statements(a.ticker, a.years),
             "segments": lambda: tools.get_segment_and_mda(a.ticker, a.max_chars, a.offset),
-            "footnotes": lambda: tools.search_filing_footnotes(a.ticker, a.keyword, a.form, a.max),
+            "footnotes": lambda: tools.search_filing_footnotes(a.ticker, a.keyword, a.form, a.max, a.which),
+            "read": lambda: __import__("research").read_filing(a.ticker, a.form, a.which, a.section, a.offset, a.max_chars),
+            "notes": lambda: __import__("research").get_notes(a.ticker, a.note, a.form, a.which, a.offset),
+            "facts": lambda: __import__("research").find_facts(a.ticker, a.keyword, a.form, a.which, a.limit),
+            "history": lambda: __import__("research").fact_history(a.ticker, a.concept, "quarterly" if a.quarterly else "annual", a.limit),
+            "fulltext": lambda: __import__("research").search_edgar(a.query, [t for t in a.tickers.split(",") if t] or None,
+                                                                    [x for x in a.forms.split(",") if x] or None, a.start, a.end, a.limit),
             "peers": lambda: tools.compare_gpc_peers(a.tickers),
             "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit),
             "section": lambda: tools.get_filing_section(a.ticker, a.item, a.form, a.offset, a.max_chars),

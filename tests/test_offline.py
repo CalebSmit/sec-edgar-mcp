@@ -198,5 +198,35 @@ class Bridge(unittest.TestCase):
         self.assertTrue(any(x.startswith("Not explained") for x in out))   # 1,090 -> 660 is -430; lines explain -303
 
 
+import research  # noqa: E402
+
+
+class FactHistory(unittest.TestCase):
+    def test_a_renamed_tag_does_not_end_the_series(self):
+        # Oshkosh's revenue moved from Revenues to the ASC 606 tag in 2018; on one tag the series stopped there.
+        def pt(start, end, val, filed, accn):
+            return {"start": start, "end": end, "val": val, "filed": filed, "accn": accn, "form": "10-K", "fp": "FY"}
+        facts = {"facts": {"us-gaap": {
+            "Revenues": {"label": "Revenues", "units": {"USD": [pt("2017-01-01", "2017-12-31", 6.8e9, "2018-02-20", "0000000001-18-000001")]}},
+            "RevenueFromContractWithCustomerExcludingAssessedTax": {"label": "Revenue from contracts", "units": {"USD": [
+                pt("2025-01-01", "2025-12-31", 10.4e9, "2026-02-17", "0000000001-26-000001"),
+                pt("2024-01-01", "2024-12-31", 10.7e9, "2025-02-20", "0000000001-25-000001"),
+                pt("2024-01-01", "2024-12-31", 10.73e9, "2026-02-17", "0000000001-26-000001")]}}}}}
+
+        class C:
+            name, cik, tickers = "TestCo", 1, ["TST"]
+        old_c, old_f = research.company, research._companyfacts
+        research.company, research._companyfacts = (lambda t: C()), (lambda cik: facts)
+        try:
+            md = research.fact_history("TST", "Revenues")
+        finally:
+            research.company, research._companyfacts = old_c, old_f
+        self.assertIn("tags merged", md)
+        self.assertIn("$10,400.0M", md)
+        self.assertIn("$10,730.0M", md)          # 2024 as restated in the later 10-K, not the first report
+        self.assertNotIn("$10,700.0M", md)
+        self.assertIn("$6,800.0M", md)           # the old tag's years are still there
+
+
 if __name__ == "__main__":
     unittest.main()
