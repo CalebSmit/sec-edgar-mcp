@@ -151,7 +151,11 @@ def da_line(df, col) -> tuple[float | None, str]:
            if r.get("standard_concept") == "DepreciationExpense" and is_num(r.get(col))]
     amort = [(r[col], str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col)) and (
              r.get("standard_concept") == "AmortizationOfIntangibles" or
-             (r.get("standard_concept") == "DepreciationAmortizationCF" and not re.search(r"(?i)deprec", str(r.get("label")) + str(r["concept"]))))]
+             (r.get("standard_concept") == "DepreciationAmortizationCF" and not re.search(r"(?i)deprec", str(r.get("label")) + str(r["concept"]))) or
+             # intangibles amortization under the company's own or an unmapped concept: TransDigm's tdg_... ($254M)
+             # and O-I's AmortizationOfDeferredCharges ($88M) were left out of D&A
+             (str(r.get("standard_concept")) in ("", "nan", "None") and re.search(r"(?i)^amortization of (acquired |purchased |other )?intangible", str(r.get("label", "")))
+              and not re.search(r"(?i)financing|debt|lease|non-cash", str(r.get("label", "")))))]
     if dep:
         parts = dep + amort
         return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
