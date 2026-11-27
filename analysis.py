@@ -330,6 +330,12 @@ def snapshot(c, f, all_filings) -> dict:
         between = {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
         lines["da"], da_lab = da_line(cfs, ccol)
         basis = f"FY ended {icol[:10]}"
+        prev_k = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(f.filing_date)), None)
+        if prev_k is not None and tools.period(prev_k):
+            days = (datetime.fromisoformat(icol[:10]) - datetime.fromisoformat(tools.period(prev_k))).days
+            if days >= 369:
+                notes.append(f"the fiscal year ended {icol[:10]} has 53 weeks ({days} days): about 2% more revenue than a "
+                             "52-week year, which flatters growth against it and weakens growth in the year after")
     else:
         k = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(f.filing_date)), None)
         if k is None:
@@ -367,6 +373,12 @@ def snapshot(c, f, all_filings) -> dict:
         cur_c, da_lab = da_line(cfs, qc[0])
         pri_c, _ = da_line(cfs, qc[1])
         lines["da"] = fy_c + cur_c - pri_c if all(is_num(v) for v in (fy_c, cur_c, pri_c)) else None
+        kprev = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(k.filing_date)), None)
+        if kprev is not None and tools.period(kprev) and tools.period(k):
+            days = (datetime.fromisoformat(tools.period(k)) - datetime.fromisoformat(tools.period(kprev))).days
+            if days >= 369:
+                notes.append(f"the LTM includes the 53-week fiscal year ended {tools.period(k)}: about one extra week of "
+                             "revenue, which flatters growth and the comparison with a year earlier")
         basis = f"LTM ended {str(tools.period(f))[:10]}"
     if da_lab and not re.fullmatch(r"(?i)depreciation,? (depletion )?and amortization", da_lab.strip()):
         notes.append(f'D&A = "{da_lab}"')

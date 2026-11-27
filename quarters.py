@@ -42,7 +42,7 @@ def quarters(ticker: str, n: int = 8) -> str:
     ks = [f for f in fl if f.form.startswith("10-K")]
     if not qs:
         raise UserError(f"{c.name} files no 10-Q (a foreign filer reports half-years on 6-K, untagged): no quarters.")
-    qinc, qlab, ytd, fy, used = {}, {}, {}, {}, []
+    qinc, qlab, ytd, fy, used, qda = {}, {}, {}, {}, [], {}
     for f in qs[:8]:                       # newest first: a later filing's figure for a period wins
         st = analysis.statements(f)
         inc, cf = st["inc"], st["cf"]
@@ -51,9 +51,17 @@ def quarters(ticker: str, n: int = 8) -> str:
             end = str(col)[:10]
             if end not in qinc:
                 qinc[end], qlab[end] = analysis.income_lines(inc, col), str(col)[-3:-1]
+        # Some filers (Salesforce) show a three-month cash flow column beside the year-to-date one: use it
+        # as is. Taking "the first column with this date" for the year to date picked it by mistake, and the
+        # differences came out negative.
+        for col in [x for x in cf.columns if "(Q" in str(x) and not str(x).endswith("(Q1)")]:
+            end = str(col)[:10]
+            if end not in qda:
+                qda[end] = analysis.da_line(cf, col)[0]
         for col in [x for x in inc.columns if str(x).endswith("(YTD)") or "(Q1)" in str(x)]:
             end = str(col)[:10]
-            ccol = next((x for x in cf.columns if str(x)[:10] == end), None)
+            kind = "(YTD)" if str(col).endswith("(YTD)") else "(Q1)"
+            ccol = next((x for x in cf.columns if str(x)[:10] == end and str(x).endswith(kind)), None)
             if end not in ytd:
                 ytd[end] = (analysis.income_lines(inc, col), analysis.da_line(cf, ccol)[0] if ccol is not None else None)
     for f in ks[:3]:
@@ -62,7 +70,7 @@ def quarters(ticker: str, n: int = 8) -> str:
         used.append(f)
         for col in [x for x in inc.columns if str(x).endswith("(FY)")][:2]:
             end = str(col)[:10]
-            ccol = next((x for x in cf.columns if str(x)[:10] == end), None)
+            ccol = next((x for x in cf.columns if str(x)[:10] == end and str(x).endswith("(FY)")), None)
             if end not in fy:
                 fy[end] = (analysis.income_lines(inc, col), analysis.da_line(cf, ccol)[0] if ccol is not None else None)
     rows = {}
@@ -70,9 +78,13 @@ def quarters(ticker: str, n: int = 8) -> str:
         num = qlab[end]
         if num == "Q1":
             da = (ytd.get(end) or (None, None))[1]
+        elif is_num(qda.get(end)):
+            da = qda[end]
         else:
             cur, prev = ytd.get(end), _near(ytd, _d(end) - __import__("datetime").timedelta(days=91))
             da = cur[1] - prev[1] if cur and prev and is_num(cur[1]) and is_num(prev[1]) else None
+        if is_num(da) and da < 0:      # never print a negative D&A: the two figures were not like for like
+            da = None
         rows[end] = (num, L, da, False)
     for end, (F, fda) in fy.items():           # Q4 = fiscal year - nine months
         nine = _near(ytd, _d(end) - __import__("datetime").timedelta(days=91))
@@ -80,7 +92,8 @@ def quarters(ticker: str, n: int = 8) -> str:
             continue
         N, nda = nine
         L = {k: F[k] - N[k] if is_num(F.get(k)) and is_num(N.get(k)) else None for k in F}
-        rows.setdefault(end, ("Q4", L, fda - nda if is_num(fda) and is_num(nda) else None, True))
+        q4da = fda - nda if is_num(fda) and is_num(nda) and fda - nda >= 0 else None
+        rows.setdefault(end, ("Q4", L, q4da, True))
     if not rows:
         raise UserError(f"No quarterly columns could be read from {c.name}'s 10-Qs.")
     ends = sorted(rows, reverse=True)[: max(4, min(int(n or 8), 16))]
@@ -111,3 +124,24 @@ def quarters(ticker: str, n: int = 8) -> str:
     out += ["", "---", "**Sources (SEC EDGAR)**", "", "| Form | Filed | Period | Accession number | URL |", "|---|---|---|---|---|"]
     out += [f"| {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |" for f in used]
     return "\n".join(out)
+
+
+def many(tickers: list[str], n: int = 8) -> str:
+    """quarters() for each company of a comp set, one after another, with any failures listed at the end."""
+    import concurrent.futures as cf
+    ts = [t.strip().upper() for t in tickers if t.strip()][:15]
+    if not ts:
+        raise UserError("Give at least one ticker.")
+    if len(ts) == 1:
+        return quarters(ts[0], n)
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+        futs = {t: ex.submit(quarters, t, n) for t in ts}
+    out, errs = [], []
+    for t in ts:
+        try:
+            out.append(futs[t].result())
+        except Exception as e:
+            errs.append(f"- {t}: {e}")
+    if errs:
+        out.append("**Not included**\n\n" + "\n".join(errs))
+    return "\n\n".join(out)

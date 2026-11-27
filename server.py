@@ -174,7 +174,7 @@ async def get_notes(ticker: str, note: str | None = None, form: str | None = Non
 
 
 @mcp.tool(annotations=READ)
-async def find_facts(ticker: str, keyword: str, form: str = "10-K", which: str | None = None, limit: int = 40) -> str:
+async def find_facts(ticker: str, keyword: str, form: str | None = None, which: str | None = None, limit: int = 40) -> str:
     """Every figure tagged in a filing's XBRL whose label or concept matches a word: e.g. "remaining performance
     obligation" (backlog), "repurchase", "effective tax rate", "operating lease", "goodwill", "warranty",
     "unrecognized tax", "maturities". Values with periods and breakdowns. For figures only in the text (headcount,

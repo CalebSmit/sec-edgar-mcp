@@ -78,7 +78,7 @@ for the price per ordinary share in the reporting currency, not the US ADR quote
 | Who is this company? SIC, fiscal year-end, latest filings | `python scripts/sec.py search "oshkosh"` |
 | What filings exist, and what each 8-K is about | `python scripts/sec.py filings OSK --form 8-K --limit 20` |
 | Read any filing, latest or past, and its exhibits | `python scripts/sec.py read OSK --form 10-K --which 2024 --section 7` |
-| The earnings press release | `python scripts/sec.py read CAT --form 8-K --which 2026-10-29 --section EX-99.1` (dates from `filings`, item 2.02) |
+| The earnings press release (and its non-GAAP reconciliation) | `python scripts/sec.py read CAT --form 8-K --which 2026-10-29 --section EX-99.1` (dates from `filings`, item 2.02; some filers number it EX-99, which is found too) |
 | Where does a filing mention X? (any form, any year) | `python scripts/sec.py footnotes OSK "chief executive" --form "DEF 14A"` (`--which 2024` for a past one) |
 | Which companies or filings mention X at all? | `python scripts/sec.py fulltext "tariff refund" --tickers AGCO,CAT,DE --forms 10-Q --start 2026-01-01` |
 | What is new in the risk factors or MD&A this year? | `python scripts/sec.py changes OSK 1A` (`7` for MD&A; `--form 10-Q` compares the same quarter a year ago) |
@@ -92,10 +92,10 @@ number. Without it: the latest.
 | Question | Command |
 |---|---|
 | Full statements as reported, up to 10 years, plus YTD and LTM | `python scripts/sec.py financials OSK --years 5` |
-| A note: debt, leases, taxes, acquisitions, pensions, revenue, commitments | `python scripts/sec.py notes OSK debt` (list them: `notes OSK`) |
-| Any tagged figure in a filing: backlog ("remaining performance obligation"), buybacks, tax rate, warranty | `python scripts/sec.py facts OSK "repurchase"` |
+| A note: debt, leases, taxes, acquisitions, pensions, revenue, commitments | `python scripts/sec.py notes OSK debt` (the newest 10-K or 10-Q; if the 10-Q has no such note, the 10-K's. `--form 10-K` for the annual one, which has every note: acquisitions of the whole year are there) |
+| Any tagged figure in a filing: backlog ("remaining performance obligation"), buybacks, tax rate, warranty | `python scripts/sec.py facts OSK "repurchase"` (the newest 10-K or 10-Q; `--form`, `--which` for others) |
 | One figure over many years or quarters, each value with its filing | `python scripts/sec.py history OSK Revenues` (`--quarterly`) |
-| The last 8 quarters: revenue, growth, margins, EBITDA (is the trend turning? seasonality?) | `python scripts/sec.py quarters OSK` |
+| The last 8 quarters: revenue, growth, margins, EBITDA (is the trend turning? seasonality?) | `python scripts/sec.py quarters OSK` (or a comp set: `quarters comps.txt`) |
 | Segments, geography, products, then MD&A | `python scripts/sec.py segments OSK` |
 | Business description and risk factors (comparability) | `python scripts/sec.py profile OSK` |
 | Peer table: SIC, FYE, revenue, growth, margins, D&A, CapEx | `python scripts/sec.py peers CAT DE CNH AGCO` |
@@ -108,7 +108,7 @@ number. Without it: the latest.
 - *Debt: amount, rates, maturities, covenants:* `notes X debt`, then `footnotes X "covenant"`.
 - *Acquisitions or divestitures and what was paid:* `notes X acquisitions`, `filings X --form 8-K` (item 2.01).
 - *Non-recurring items for normalization:* `footnotes X "restructuring"`, `"impairment"`, `"litigation"`, and the 8-K press release's non-GAAP reconciliation (`read ... --section EX-99.1`).
-- *Executive pay, board, ownership:* `read X --form "DEF 14A"` with `footnotes` for "summary compensation"; `owners X`.
+- *Executive pay, board, ownership:* `footnotes X "total compensation" --form "DEF 14A" --max 12` (the CEO pay ratio paragraph states the CEO's total), then "summary compensation"; `owners X`. A proxy is long: the first search takes minutes, later ones seconds.
 - *Guidance and outlook:* the latest 8-K item 2.02 press release, and `footnotes X "outlook"` in the 10-Q.
 - *Leases, pensions, contingencies (EV adjustments):* `notes X leases`, `notes X pension`, `notes X commitments`.
 - *Share count history, buybacks, dividends:* `history X CommonStockSharesOutstanding`, `facts X "repurchase"`, `history X PaymentsOfDividends`.

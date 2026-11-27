@@ -88,7 +88,8 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
     text, label = "", "Document"
     if sec.upper().startswith("EX-"):
         for a in f.attachments:
-            if str(getattr(a, "document_type", "")).upper().startswith(sec.upper()):
+            dt = str(getattr(a, "document_type", "")).upper()
+            if dt.startswith(sec.upper()) or (sec.upper().startswith("EX-99") and dt == "EX-99"):    # Target files "EX-99"
                 text, label = a.text() or "", f"Exhibit {a.document_type}"
                 break
         if not text:
@@ -106,21 +107,36 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
     return "\n".join(head + [f"### {label}", "", part, "", note]) + source(c, f)
 
 
+def newest_periodic(c):
+    """The newest 10-K, 10-Q, 20-F or 40-F: what "the latest filing" means when no form is named."""
+    cands = []
+    for fm in ("10-K", "10-Q", "20-F", "40-F"):
+        fl = c.get_filings(form=fm)
+        if fl is not None and len(fl):
+            cands.append(fl.latest())
+    if not cands:
+        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR.")
+    return max(cands, key=lambda x: str(x.filing_date))
+
+
+def _title_match(notes, key):
+    if key.isdigit():
+        return next((n for n in notes if str(n.number) == key), None)
+    words = key.lower().split()
+    scored = [(sum(w in n.title.lower() for w in words), -len(n.title), n) for n in notes]
+    scored = [x for x in scored if x[0] > 0]
+    return max(scored, key=lambda x: (x[0], x[1]))[2] if scored else None
+
+
 # ---------- notes to the financial statements ----------
 def get_notes(ticker: str, note: str | None = None, form: str | None = None, which: str | None = None,
               offset: int = 0, max_chars: int = 15000) -> str:
     c = company(ticker)
-    if not form and not which:
+    newest = not form and not which
+    if newest:
         # The newest notes: a 10-Q filed after the 10-K updates debt, leases, commitments. ITT's 10-K note
         # said $783M of debt; its 10-Q, after an acquisition, $3.5 billion.
-        cands = []
-        for fm in ("10-K", "10-Q", "20-F", "40-F"):
-            fl = c.get_filings(form=fm)
-            if fl is not None and len(fl):
-                cands.append(fl.latest())
-        if not cands:
-            raise UserError(f"{c.name} has no 10-K or 10-Q on EDGAR.")
-        f = max(cands, key=lambda x: str(x.filing_date))
+        f = newest_periodic(c)
     else:
         f = pick_filing(c, form or "10-K", which)
     doc = tools.parsed(f)
@@ -133,15 +149,21 @@ def get_notes(ticker: str, note: str | None = None, form: str | None = None, whi
                 + md_table(["Note", "Title", "Tables"], rows)
                 + "\n\n_Read one with note= its number or a word from its title (\"debt\", \"leases\", \"income taxes\")._" + source(c, f))
     key = str(note).strip()
-    pick = None
-    if key.isdigit():
-        pick = next((n for n in notes if str(n.number) == key), None)
-    if pick is None:
-        words = key.lower().split()
-        scored = [(sum(w in n.title.lower() for w in words), -len(n.title), n) for n in notes]
-        scored = [x for x in scored if x[0] > 0]
-        pick = max(scored, key=lambda x: (x[0], x[1]))[2] if scored else None
+    pick = _title_match(notes, key)
     lead = ""
+    if pick is None and newest and not f.form.startswith(tools.ANNUAL):
+        # A 10-Q carries only the notes that changed: Nike's had no debt note, and the note mentioning debt
+        # most was fair value. The annual report has them all.
+        try:
+            k = pick_filing(c, "10-K")
+            knotes = list(getattr(tools.parsed(k), "notes", None) or [])
+            kpick = _title_match(knotes, key)
+        except Exception:
+            kpick = None
+        if kpick is not None:
+            f, notes, pick = k, knotes, kpick
+            lead = (f"_The latest 10-Q has no note titled \"{note}\", so this is the {k.form} filed {k.filing_date}. "
+                    "Check the 10-Q (footnotes ... --form 10-Q) for changes since._\n\n")
     if pick is None:
         # No note is titled that way (Prologis' leases sit inside "Real Estate"): the note that mentions it most.
         pat = re.compile(re.escape(key.rstrip("s")), re.I)
@@ -187,12 +209,12 @@ def _fmt(v, unit: str) -> str:
     return f"{v:,.4g} {unit}".strip()
 
 
-def find_facts(ticker: str, keyword: str, form: str = "10-K", which: str | None = None, limit: int = 40) -> str:
+def find_facts(ticker: str, keyword: str, form: str | None = None, which: str | None = None, limit: int = 40) -> str:
     kw = (keyword or "").strip()
     if len(kw) < 3:
         raise UserError("Give a keyword of three characters or more (for example backlog, employees, repurchase).")
     c = company(ticker)
-    f = pick_filing(c, form, which)
+    f = newest_periodic(c) if not form and not which else pick_filing(c, form or "10-K", which)
     xb = f.xbrl()
     if xb is None:
         raise UserError(f"{c.name}'s {f.form} filed {f.filing_date} has no XBRL data.")

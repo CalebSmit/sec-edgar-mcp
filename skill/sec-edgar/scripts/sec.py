@@ -57,6 +57,19 @@ def _tickers(args: list[str]) -> list[str]:
     return list(dict.fromkeys(t.upper() for t in out))
 
 
+# The tools' messages name the MCP server's tools; a Skill user runs these commands instead.
+CLI_NAMES = [("search_filing_footnotes", "footnotes"), ("search_company", "search"), ("get_notes", "notes"),
+             ("read_filing", "read"), ("find_facts", "facts"), ("fact_history", "history"), ("get_filing_section", "section"),
+             ("get_segment_and_mda", "segments"), ("call again with offset=", "run again with --offset "),
+             ("call again with risk_offset=", "run again with --risk-offset "), ("which=<accession number>", "--which <accession number>")]
+
+
+def _cli(text: str) -> str:
+    for a, b in CLI_NAMES:
+        text = text.replace(a, b)
+    return text
+
+
 def _prices(spec: str) -> dict:
     """"CAT=561.31:573.73,DE=471.2:410.15" -> {"CAT": [561.31, 573.73], ...}"""
     prices = {}
@@ -83,7 +96,7 @@ def main() -> int:
     p = sub.add_parser("section"); p.add_argument("ticker"); p.add_argument("item"); p.add_argument("--form", default="10-K"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("read"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--section"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
-    p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
+    p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
     p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12)
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40)
@@ -92,7 +105,7 @@ def main() -> int:
     p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
     p = sub.add_parser("pack"); p.add_argument("tickers", nargs="+"); p.add_argument("--xlsx", default="comp_set.xlsx"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--years", type=int, default=3)
     p = sub.add_parser("multiples"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
-    p = sub.add_parser("quarters"); p.add_argument("ticker"); p.add_argument("--n", type=int, default=8)
+    p = sub.add_parser("quarters"); p.add_argument("tickers", nargs="+"); p.add_argument("--n", type=int, default=8)
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx"); p.add_argument("--as-of")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
@@ -125,7 +138,7 @@ def main() -> int:
                 analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios", "multiples": "Trading multiples"}[a.cmd]: data}, out)
                 out += f"\n\nSpreadsheet written: {a.xlsx}"
             sys.stdout.reconfigure(encoding="utf-8")
-            print(out)
+            print(_cli(out))
             return 0
         out = {
             "search": lambda: tools.search_company(a.query),
@@ -142,13 +155,13 @@ def main() -> int:
             "peers": lambda: tools.compare_gpc_peers(a.tickers),
             "screen": lambda: __import__("screen").find_peers(a.sic, a.like, a.min_revenue, a.max_revenue, a.year, True, a.limit),
             "owners": lambda: __import__("owners").ownership(a.ticker, a.days, a.max_filings),
-            "quarters": lambda: __import__("quarters").quarters(a.ticker, a.n),
+            "quarters": lambda: __import__("quarters").many(a.tickers, a.n),
             "changes": lambda: __import__("changes").compare(a.ticker, a.section, a.form, a.which, a.max),
             "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit),
             "section": lambda: tools.get_filing_section(a.ticker, a.item, a.form, a.offset, a.max_chars),
         }[a.cmd]()
     except tools.UserError as e:
-        print(f"Not found: {e}")
+        print(_cli(f"Not found: {e}"))
         return 2
     except Exception as e:
         msg, kind = str(e), type(e).__name__
@@ -170,7 +183,7 @@ def main() -> int:
             print(f"Error: {type(e).__name__}: {msg[:500]}")
         return 1
     sys.stdout.reconfigure(encoding="utf-8")
-    print(out)
+    print(_cli(out))
     return 0
 
 
