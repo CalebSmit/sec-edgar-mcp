@@ -50,6 +50,37 @@ Example prompts in Claude.ai:
 - **Nothing is normalized.** Add-backs and adjustments are the analyst's
   call. The keyword search finds the disclosures to base them on.
 
+## No server at all: install it as a Claude.ai Skill
+
+Claude.ai can run Python in its own sandbox. Packaged as a Skill, the same
+code runs there whenever someone asks about a filing: nothing to host,
+nothing stored, always current.
+
+1. Build the zip, with your contact line for the SEC:
+   `python build_skill.py --user-agent "Your Name you@yourfirm.com"`
+   This writes `dist/sec-edgar.zip`. The `dist/` folder is git-ignored, so your
+   email never enters the repository.
+2. **Let the sandbox reach sec.gov.** On Team or Enterprise, an Owner goes to
+   **Organization settings > Capabilities** and makes sure **Code execution
+   and file creation** is on. They then set network egress to **package
+   managers and specific domains** and add `www.sec.gov` and `data.sec.gov`.
+   Package managers are needed so the sandbox can `pip install edgartools`.
+3. **Add the Skill.**
+   - **For everyone:** an Owner goes to **Organization settings > Plugins &
+     skills**, clicks **Add > Upload a skill** and picks the zip.
+   - **Just for you:** go to **Customize > Skills**, click **+ > Create skill**
+     and choose **Upload a skill**.
+4. Ask something like "Compare CAT, DE and AGCO as guideline companies." Claude
+   runs the Skill, which installs edgartools and fetches from sec.gov.
+
+Anthropic's own pages describe these settings:
+[using Skills](https://support.claude.com/en/articles/12512180-using-skills-in-claude),
+[provisioning Skills for an organization](https://support.claude.com/en/articles/13119606-provisioning-and-managing-skills-for-your-organization),
+and [code execution and network access](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude).
+
+The server below suits firms that would rather not open network egress, or
+that want the tools inside Claude Desktop and other MCP clients too.
+
 ## Run it in the cloud (always on, always current)
 
 Claude.ai connects to a server at a public HTTPS address, so this has to
