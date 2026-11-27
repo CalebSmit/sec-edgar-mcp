@@ -136,3 +136,107 @@ def sources_from_md(md: str) -> list[dict]:
         elif on and line.strip() and not line.startswith("|"):
             on = False
     return out
+
+
+# ---------- a live multiples sheet ----------
+LIVE_COLS = [  # header, key in the record, kind; "=" starts a formula built per row
+    ("Ticker", "ticker", ""), ("Company", "company", ""), ("Currency", "currency", ""), ("Latest period", "basis", ""),
+    ("Price", "price", "input"), ("Shares (M)", "shares", "shares"), ("Market cap (M)", "=mcap", "money"),
+    ("Debt (M)", "debt", "money"), ("Preferred + NCI (M)", "pref_nci", "money"), ("Cash (M)", "cash", "money"),
+    ("EV (M)", "=ev", "money"), ("LTM revenue (M)", "ltm_revenue", "money"), ("LTM EBITDA (M)", "ltm_ebitda", "money"),
+    ("LTM EBIT (M)", "ltm_ebit", "money"), ("LTM net income (M)", "ltm_net_income", "money"), ("Book equity (M)", "book_equity", "money"),
+    ("EV / Revenue", "=EV/L", "mult"), ("EV / EBITDA", "=EV/M", "mult"), ("EV / EBIT", "=EV/N", "mult"),
+    ("P / E", "=MC/O", "mult"), ("P / B", "=MC/P", "mult"),
+]
+
+
+def write_multiples(path: str, rows: list[dict], sources: list[dict] | None = None, note: str = "", append: bool = False) -> str:
+    """The multiples table with live formulas: change a price (blue) and market cap, EV, every multiple and
+    the statistics recalculate. A multiple with a zero or negative denominator shows "n/m", which the
+    statistics (MEDIAN, AVERAGE, QUARTILE.INC) skip. Banks and insurers show "n/m" for EV multiples."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter as L
+
+    if append:      # into a workbook already written (the pack), as its first sheet
+        from openpyxl import load_workbook
+        wb = load_workbook(path)
+        ws = wb.create_sheet("Trading multiples", 0)
+        sources = None
+    else:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Trading multiples"
+    head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F3A5F")
+    r0 = 1
+    if note:
+        ws.append([note])
+        ws.cell(1, 1).font = Font(italic=True, color="555555")
+        ws.append([])
+        r0 = 3
+    ws.append([h for h, _, _ in LIVE_COLS])
+    for j in range(1, len(LIVE_COLS) + 1):
+        ws.cell(r0, j).font, ws.cell(r0, j).fill = head_font, head_fill
+    col = {key: L(j) for j, (_, key, _) in enumerate(LIVE_COLS, start=1)}
+    first = r0 + 1
+    for i, rec in enumerate(rows):
+        r = first + i
+        out = []
+        for h, key, kind in LIVE_COLS:
+            if key == "=mcap":
+                out.append(f"={col['price']}{r}*{col['shares']}{r}")
+            elif key == "=ev":
+                out.append('="n/m"' if rec.get("financial") else
+                           f"={col['=mcap']}{r}+N({col['debt']}{r})+N({col['pref_nci']}{r})-N({col['cash']}{r})")
+            elif key.startswith("="):
+                num, den = key[1:].split("/")
+                numc = col["=ev"] if num == "EV" else col["=mcap"]
+                denc = L({"L": 12, "M": 13, "N": 14, "O": 15, "P": 16}[den])
+                if num == "EV" and rec.get("financial"):
+                    out.append('="n/m"')
+                else:
+                    out.append(f'=IF(AND(ISNUMBER({numc}{r}),ISNUMBER({denc}{r}),N({denc}{r})>0),{numc}{r}/{denc}{r},"n/m")')
+            else:
+                v = rec.get(key)
+                if kind in ("money", "shares") and isinstance(v, (int, float)) and v == v:
+                    v = v / 1e6
+                out.append(v)
+        ws.append(out)
+        for j, (h, key, kind) in enumerate(LIVE_COLS, start=1):
+            c = ws.cell(r, j)
+            if kind == "input":
+                c.font = Font(color="0000FF")
+                c.number_format = FMT["price"]
+            elif kind:
+                c.number_format = FMT["mult" if kind == "mult" else "money" if kind == "money" else "shares"]
+    last = first + len(rows) - 1
+    stats = [("High", "MAX({rng})"), ("75th percentile", "QUARTILE({rng},3)"), ("Median", "MEDIAN({rng})"),
+             ("Mean", "AVERAGE({rng})"), ("25th percentile", "QUARTILE({rng},1)"), ("Low", "MIN({rng})")]
+    ws.append([])
+    mult_cols = [j for j, (_, _, kind) in enumerate(LIVE_COLS, start=1) if kind == "mult"]
+    for lab, fn in stats:
+        ws.append([lab])
+        r = ws.max_row
+        ws.cell(r, 1).font = Font(bold=True)
+        for j in mult_cols:
+            rng = f"{L(j)}{first}:{L(j)}{last}"
+            ws.cell(r, j, f'=IFERROR({fn.format(rng=rng)},"")').number_format = FMT["mult"]
+    for j, (h, _, _) in enumerate(LIVE_COLS, start=1):
+        ws.column_dimensions[L(j)].width = 30 if h == "Company" else max(10, len(h) + 2)
+    ws.freeze_panes = ws.cell(first, 3)
+    ws.append([])
+    ws.append(["Blue cells are inputs: replace a price and everything recalculates. Prices must be in each company's "
+               "reporting currency per share. n/m = zero or negative denominator (left out of the statistics)."])
+    ws.cell(ws.max_row, 1).font = Font(italic=True, color="555555")
+    if sources:
+        sw = wb.create_sheet("Sources")
+        cols = list(dict.fromkeys(k for s in sources for k in s))
+        sw.append(cols)
+        for s in {tuple(s.get(c) for c in cols): s for s in sources}.values():
+            sw.append([s.get(c) for c in cols])
+            u = sw.cell(sw.max_row, len(cols)).value
+            if isinstance(u, str) and u.startswith("https://"):
+                sw.cell(sw.max_row, len(cols)).hyperlink = u
+        sw.column_dimensions[L(len(cols))].width = 90
+    wb.save(path)
+    return path

@@ -81,7 +81,9 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         row = [t + (f" ({cur})" if cur != "USD" else ""), s["basis"].replace(" ended ", " "), f"{float(p):,.2f}", money(mcap), money(ev)]
         rec = {"ticker": t, "company": c.name, "currency": cur, "basis": s["basis"], "price": float(p), "price_source": psrc,
                "shares": s["shares"], "market_cap": mcap, "ev": ev, "ltm_revenue": dens["revenue"], "ltm_ebitda": dens["ebitda"],
-               "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"]}
+               "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"],
+               "debt": B["debt"], "pref_nci": (B["pref"] or 0) + (B["nci"] or 0), "cash": B["cash"], "financial": bool(kind),
+               "balance_sheet_date": s["bs_date"], "filing": s["filing"].accession_no}
         for m, num, den in METRICS:
             a, b = base[num], dens[den]
             x = a / b if is_num(a) and is_num(b) and b > 0 else None

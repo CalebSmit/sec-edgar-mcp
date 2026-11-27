@@ -43,15 +43,7 @@ def _jac(a: set, b: set) -> float:
 
 
 def _section(f, key: str) -> str:
-    doc = tools.parsed(f)
-    for k in (key, f"Part I, {key}", f"Part II, {key}"):
-        try:
-            t = str(doc[k] or "")
-        except Exception:
-            t = ""
-        if t:
-            return tools.clean_text(t)
-    return ""
+    return tools.item_text(f, key)      # follows cross-references, and is kept on disk for the next command
 
 
 def compare(ticker: str, section: str = "1A", form: str = "10-K", which: str | None = None, max_items: int = 12,

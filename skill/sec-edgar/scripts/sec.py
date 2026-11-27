@@ -94,7 +94,7 @@ def main() -> int:
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
-    if hasattr(a, "tickers"):
+    if isinstance(getattr(a, "tickers", None), list):      # fulltext's --tickers is a comma-separated string
         a.tickers = _tickers(a.tickers)
     try:
         tools.configure()
@@ -115,7 +115,11 @@ def main() -> int:
                 out, data = analysis.ebitda_margin_bridge(a.tickers, not a.no_mdna)
             else:
                 out, data = analysis.ev_bridge(a.tickers, _prices(a.prices), a.as_of)
-            if a.xlsx:
+            if a.xlsx and a.cmd == "multiples":
+                import workbook
+                workbook.write_multiples(a.xlsx, data, workbook.sources_from_md(out))
+                out += f"\n\nSpreadsheet written: {a.xlsx} (live formulas: change a price and the multiples recalculate)"
+            elif a.xlsx:
                 analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios", "multiples": "Trading multiples"}[a.cmd]: data}, out)
                 out += f"\n\nSpreadsheet written: {a.xlsx}"
             sys.stdout.reconfigure(encoding="utf-8")

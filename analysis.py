@@ -640,7 +640,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple
         block = [f"### {t}: {c.name}" + (f" (figures in {now['currency']} millions)" if now.get("currency", "USD") != "USD" else ""), "",
                  f"{prev['basis']} vs {now['basis']}" + (f". Notes: {'; '.join(notes)}." if notes else ""), ""]
         rows = []
-        cu = "$M" if now.get("currency", "USD") == "USD" else f"{now['currency']}M"
+        cu = "$M" if now.get("currency", "USD") == "USD" else f"{now['currency']} M"
         for lab, key in ((f"Revenue ({cu})", "revenue"), (f"Gross profit ({cu})", "gross_profit"), (f"EBIT ({cu})", "ebit"),
                          (f"D&A ({cu})", "da"), (f"EBITDA ({cu})", "ebitda")):
             rows.append([lab, money(prev["lines"].get(key)), money(now["lines"].get(key)), ""])

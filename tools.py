@@ -204,7 +204,44 @@ def _by_caption(text: str, caption: str) -> str:
     return best
 
 
+def disk_cached(kind: str, key: str, make):
+    """A value worked out from a filing, kept on disk for the next command.
+
+    Each Skill command is a new process, so the in-memory caches start empty every time: a follow-up
+    question on the same 10-K parsed it again (about 7 seconds for Item 7). A filing never changes, so
+    its text is saved by accession number. Values are strings; nothing downloaded is unpickled.
+    """
+    import hashlib
+    import json
+    from pathlib import Path
+    base = os.environ.get("SEC_CACHE_DIR") or os.path.join(os.environ.get("EDGAR_LOCAL_DATA_DIR") or
+                                                           os.path.join(os.path.expanduser("~"), ".edgar"), "mcp-statements")
+    name = hashlib.sha1(f"{kind}:{key}".encode()).hexdigest()[:20] + ".json"
+    path = Path(base) / "text" / name
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    val = make()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(val), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+    return val
+
+
+def full_text(f) -> str:
+    return _cached("text:" + f.accession_no, lambda: disk_cached("text", f.accession_no, lambda: clean_text(_filing_text(f))))
+
+
 def item_text(f, key: str, doc=None) -> str:
+    return disk_cached("item", f"{f.accession_no}:{key}", lambda: _item_text(f, key, doc))
+
+
+def _item_text(f, key: str, doc=None) -> str:
     """An item's text: the parser's, else found by heading in the full text, else (for an item that points
     to a caption elsewhere in the document) the text under that caption."""
     doc = doc if doc is not None else parsed(f)
@@ -220,7 +257,7 @@ def item_text(f, key: str, doc=None) -> str:
         m = re.search(r"(?i)(?:caption|heading|section)s?\s*[\"\u201c]([^\"\u201d]{8,120})[\"\u201d]", text)
         full = None
         if m or not text:
-            full = _cached("text:" + f.accession_no, lambda: clean_text(_filing_text(f)))
+            full = full_text(f)
         if m:
             # 'under the caption "Management's Discussion and Analysis."': the period is the sentence's, and
             # with it the caption matched only the cross-reference itself, never the heading.
@@ -376,10 +413,8 @@ def get_gpc_business_profile(ticker: str, max_chars: int = 15000, risk_offset: i
     half = max(2000, max_chars // 2)
     kind = kind_of(f)
     bkey, rkey = ITEM_KEYS["business"][kind], ITEM_KEYS["risk"][kind]
-    b_text = (getattr(tk, "business", "") or "") if kind == "10-K" else ""
-    r_text = (getattr(tk, "risk_factors", "") or "") if kind == "10-K" else ""
-    business, bnote = window(b_text if len(b_text) > 2500 else item_text(f, bkey, tk) or b_text, 0, half)
-    risks, rnote = window(r_text if len(r_text) > 2500 else item_text(f, rkey, tk) or r_text, risk_offset, half)
+    business, bnote = window(item_text(f, bkey, tk), 0, half)
+    risks, rnote = window(item_text(f, rkey, tk), risk_offset, half)
     names = {"Item 1": "Item 1. Business", "Item 1A": "Item 1A. Risk Factors", "Item 4": "Item 4. Information on the Company",
              "Item 3": "Item 3. Key Information (3.D is Risk Factors)"}
     out = [f"## {c.name}: business profile from the {f.form} filed {f.filing_date}", "",
@@ -597,9 +632,7 @@ def get_segment_and_mda(ticker: str, max_chars: int = 15000, offset: int = 0) ->
     else:
         out += ["_No single-axis segment, geography or product facts were tagged in this filing's XBRL; see the MD&A text._", ""]
     kind = kind_of(f)
-    raw = (getattr(tk, "management_discussion", "") or "") if kind == "10-K" else ""
-    if len(raw) < 2500 and kind in ITEM_KEYS["mdna"]:
-        raw = item_text(f, ITEM_KEYS["mdna"][kind], tk) or raw
+    raw = item_text(f, ITEM_KEYS["mdna"][kind], tk) if kind in ITEM_KEYS["mdna"] else ""
     text, note = window(raw, offset, max_chars)
     title = "Item 5. Operating and Financial Review" if kind == "20-F" else "Item 7. Management's Discussion and Analysis"
     out += [f"### {title}", "", text or "_The MD&A could not be found in this filing" + (
@@ -630,7 +663,7 @@ def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K"
         f = research.pick_filing(c, filing_type, which)
     else:
         f = latest_filing(c, filing_type)
-    text = _cached("text:" + f.accession_no, lambda: clean_text(_filing_text(f)))
+    text = full_text(f)
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     pat = re.compile(re.escape(kw).replace(r"\ ", r"[\s-]+"), re.I)
     hits = [i for i, p in enumerate(paras) if pat.search(p)]
