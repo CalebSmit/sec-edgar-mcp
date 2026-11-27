@@ -78,6 +78,12 @@ def orientation(df, col) -> float:
 def income_lines(df, col) -> dict:
     L = _income_lines(df, col)
     _pretax_fallback(L, df, col)
+    if not is_num(L.get("revenue")):
+        # Novartis shows net sales and other revenues with no total and no standard mapping: gross profit +
+        # cost of sales is the total (42,975 + 13,699 = 56,674 = 54,532 + 2,142)
+        gp = L.get("gross_profit") if is_num(L.get("gross_profit")) else _std(df, col, "GrossProfit")
+        if is_num(gp) and is_num(L.get("cogs")):
+            L["revenue"] = gp + L["cogs"]
     # Discontinued operations (zero when there are none, so LTM arithmetic works across periods). Middleby's
     # net income of $3M for a quarter held a $129M loss from discontinued operations: P/E uses continuing.
     disc = _concept(df, col, "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
@@ -100,7 +106,9 @@ def _income_lines(df, col) -> dict:
             # IFRS names it ProfitLossFromOperatingActivities; its standard concept is the same as US GAAP's.
             "op_income": _concept(df, col, "OperatingIncomeLoss", "ProfitLossFromOperatingActivities"),
             "pretax": _std(df, col, "PretaxIncomeLoss"),
-            "interest": cost(_std(df, col, "InterestExpense", biggest=False)),
+            # IFRS often leaves interest expense unmapped (Novartis' ifrs-full_InterestExpense, Toyota's finance cost)
+            "interest": cost(_std(df, col, "InterestExpense", biggest=False)) or
+                        cost(_concept(df, col, "InterestExpense", "FinanceCosts", "InterestExpenseNonoperating", "InterestExpenseDebt")),
             "net_income": net_income(df, col)}
 
 
@@ -108,7 +116,8 @@ def net_income(df, col):
     """Net income to the parent's shareholders. The exact concept first: Intuit's pretax line is tagged
     IncomeLossAttributableToParent, which maps to the same standard concept as net income, and taking the
     first such row put its net income at 6,017 instead of 4,566."""
-    v = _concept(df, col, "NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLossAttributableToOwnersOfParent")
+    # to common shareholders first: a bank's preferred dividends come before the common's P/E (Fifth Third)
+    v = _concept(df, col, "NetIncomeLossAvailableToCommonStockholdersBasic", "NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent")
     if is_num(v):
         return v
     return next((v for v in (_std(df, col, k, biggest=False) for k in
@@ -212,6 +221,8 @@ def balance_lines(df, col) -> dict:
         rows = [(r["concept"], r.get(col), str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col))]
         bor = [x for x in rows if re.search(r"_(Current|Noncurrent|Shortterm|Longterm)?Borrowings$|_CurrentPortionOfLongtermBorrowings$", str(x[0]))]
         fin = [x for x in rows if re.search(r"_(Current|Noncurrent)FinancialLiabilities$", str(x[0]))]
+        if not bor and not fin:      # Novartis: "Financial debts" under OtherNoncurrentFinancialLiabilities
+            fin = [x for x in rows if re.search(r"(?i)financial debt|borrowings|bonds payable|loans payable", x[2])]
         pick_ = bor or fin
         if pick_:
             debt = sum(v for _, v, _ in pick_)
@@ -231,7 +242,10 @@ def balance_lines(df, col) -> dict:
     pref, pl = total(("PreferredStock",))
     equity = next((v for v in (_std(df, col, k, biggest=False) for k in ("AllEquityBalance", "AllEquityBalanceIncludingMinorityInterest"))
                    if is_num(v)), None)
+    goodwill = _std(df, col, "Goodwill")
+    intang = _std(df, col, "IntangibleAssets")
     return {"debt": debt, "cash": cash, "nci": nci, "pref": pref, "equity": equity,
+            "tangible_equity": equity - (goodwill or 0) - (intang or 0) if is_num(equity) else None,
             "lines": {"Debt": dl, "Cash": cl, "Noncontrolling interest": nl, "Preferred": pl}}
 
 
@@ -279,7 +293,7 @@ _ST_LOCK = threading.Lock()
 
 # The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
 # on one comp set) skips the download and parse. Bump the version when what is extracted changes.
-STATEMENTS_VERSION = 4
+STATEMENTS_VERSION = 5
 
 
 def _disk(key: str):
@@ -462,6 +476,8 @@ def snapshot(c, f, all_filings) -> dict:
     if not is_num(lines.get("gross_profit")) and is_num(lines.get("revenue")) and is_num(lines.get("cogs")):
         lines["gross_profit"] = lines["revenue"] - lines["cogs"]
     lines["ebitda"] = lines["ebit"] + lines["da"] if is_num(lines.get("ebit")) and is_num(lines.get("da")) else None
+    if not is_num(lines.get("da")):
+        notes.append("no D&A line on the cash flow statement, so no EBITDA (it may be inside 'non-cash items': see notes X depreciation)")
     if is_num(lines.get("da")) and is_num(lines.get("revenue")) and lines["revenue"] > 0 and lines["da"] / lines["revenue"] < 0.006:
         notes.append(f"D&A is only {lines['da'] / lines['revenue']:.1%} of revenue: check the cash flow statement before using EBITDA")
     bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
@@ -520,7 +536,8 @@ def financial_kind(c) -> str:
     if 6000 <= sic <= 6299:
         return "bank"
     # 6324 is managed care (UnitedHealth, Elevance, Cigna): priced on EBITDA and earnings like an operating company
-    if 6311 <= sic <= 6411 and sic != 6324:
+    # 6411 is agents and brokers (Gallagher, Brown & Brown, Aon), priced on EBITDA like any service business
+    if 6311 <= sic <= 6399 and sic != 6324:
         return "insurer"
     return ""
 

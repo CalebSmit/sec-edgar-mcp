@@ -127,6 +127,17 @@ number. Without it: the latest.
 A figure that is not tagged (headcount, store count, backlog at some companies) is in the text: use
 `footnotes` or `read`. If nothing answers the question, say so; never fill it in.
 
+**Sector metrics that are not tagged** come from the earnings release (the 8-K with item 2.02, its EX-99.1):
+`read X --form 8-K --which <filed date> --section EX-99.1`, then `--offset` to page, or `footnotes X "<metric>"
+--form 8-K --which <filed date>`. Say the figure is as the company defines it, and quote the release.
+- *Banks:* tangible book value per share, NIM, efficiency ratio, CET1, ROA and ROTCE (`multiples` gives P/TBV
+  from the balance sheet). *Insurers:* combined ratio, book value per share.
+- *REITs:* FFO, core or adjusted FFO, AFFO where reported, occupancy, same-store NOI. The bridge's EBITDA is
+  unadjusted and includes property depreciation as D&A.
+- *Brokers and other services:* organic growth and adjusted EBITDA (or EBITDAC).
+- *Guidance* is often given only on the earnings call or the website, not in a filing: if the release has no
+  outlook, say so rather than look for one elsewhere.
+
 **Checks before you hand over a number**
 - *EV:* the "Lines used" for debt should match the debt note (`notes X debt`). A line marked "(not a standard
   debt concept: check)" was added from the company's own tag; say so.

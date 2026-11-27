@@ -193,7 +193,7 @@ LIVE_COLS = [  # header, key in the record, kind; "=" starts a formula built per
     ("LTM EBIT (M)", "ltm_ebit", "money"), ("LTM net income (M)", "ltm_net_income", "money"), ("Book equity (M)", "book_equity", "money"),
     ("EV / Revenue", "=EV/L", "mult"), ("EV / EBITDA", "=EV/M", "mult"), ("EV / EBIT", "=EV/N", "mult"),
     ("P / E", "=MC/O", "mult"), ("P / B", "=MC/P", "mult"),
-]
+]       # (P / TBV is in the Markdown table; the sheet keeps book equity, from which it follows)
 
 
 def write_multiples(path: str, rows: list[dict], sources: list[dict] | None = None, note: str = "", append: bool = False) -> str:

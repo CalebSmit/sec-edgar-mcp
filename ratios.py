@@ -76,6 +76,10 @@ def _div(a, b):
     return a / b if is_num(a) and is_num(b) and b != 0 else None
 
 
+BANK_BLANK = ("EBITDA ($M)", "EBITDA margin", "Debt / EBITDA", "Net debt / EBITDA", "EBIT / interest", "ROIC (after tax)",
+              "Gross margin", "DSO (days)", "DIO (days)", "DPO (days)", "Current ratio", "Free cash flow ($M)", "FCF margin")
+
+
 def compute(L: dict, B: dict, days: float = 365.0) -> dict:
     ebit, _ = _ebit(L)
     gp = L.get("gross_profit") if is_num(L.get("gross_profit")) else (
@@ -163,6 +167,9 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         if not is_num(flows[e].get("op_income")) and is_num(flows[e].get("pretax")):
             notes.add("EBIT = pretax income + interest expense (no operating income line)")
         # every blank gets a reason (Salesforce's coverage and Intuit's ROIC were blank without one)
+        if not is_num(flows[e].get("da")):
+            notes.add("EBITDA is blank: the cash flow statement shows no D&A line (Novartis nets it inside 'non-cash items'); "
+                      "find it with notes X depreciation or facts X depreciation")
         if not is_num(flows[e].get("interest")):
             notes.add("EBIT / interest is blank: the income statement has no interest expense line (it may be netted in "
                       "other income; see notes X debt)")
@@ -201,6 +208,10 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         cagr = (fy_rev[0] / fy_rev[-1]) ** (1 / (len(fy_rev) - 1)) - 1
     kind = analysis.financial_kind(c)
     if kind:
+        # Regions' "EBIT / interest 162.4x" printed beside a note saying it means nothing: leave them out
+        for _, v in cols:
+            for k in BANK_BLANK:
+                v[k] = None
         notes.add(f"{analysis.an(kind)}: EBITDA, leverage and coverage ratios are not meaningful; " + analysis.FIN_ADVICE[kind])
     cur = analysis.statements(tenks[0]).get("currency", "USD")
     if cur != "USD":

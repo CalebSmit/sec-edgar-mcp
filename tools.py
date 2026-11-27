@@ -147,7 +147,9 @@ def currency_of(xb) -> str:
         except Exception:
             continue
         for x in facts[:50]:
-            m = re.search(r"(?:iso4217[:_]|Unit_Standard_|^)([A-Z]{3})(?![a-z])", str(x.get("unit_ref") or ""))
+            # "iso4217:EUR", "Unit_Standard_EUR_x8f...", "Unit_JPY", "U_USD": Toyota's Unit_JPY was missed and its
+            # yen printed as "USD millions", so a trillion-yen revenue read as dollars
+            m = re.search(r"(?:^|[_:])(USD|EUR|JPY|GBP|CHF|CAD|AUD|CNY|SEK|NOK|DKK|INR|BRL|MXN|KRW|HKD|TWD|ILS|ZAR|SGD|NZD|PLN|TRY|RUB|IDR|THB|CLP|COP|ARS|PHP|MYR|SAR|AED)(?=$|[_\s])", str(x.get("unit_ref") or "").upper())
             if m:
                 seen[m.group(1)] += 1
         if seen:
@@ -388,7 +390,7 @@ def search_company(query: str) -> str:
         cands = [company(str(ciks[0]))]
         qw = {w for w in re.findall(r"[a-z]{3,}", q.lower()) if w not in ("inc", "corp", "group", "company", "the", "holdings")}
         nw = set(re.findall(r"[a-z]{3,}", cands[0].name.lower()))
-        if qw and not qw & nw:
+        if qw and len(qw & nw) * 2 < len(qw):      # "national storage affiliates" -> National Presto shares one word
             # "REV Group" returned REA Group and "Shyft Group" Sony: a company taken over drops off the list
             warn = ("**The best match shares no word with your query, so the company you mean may have been taken over or "
                       "delisted.** Try fulltext for its name to see who reported the deal.\n\n")
@@ -532,7 +534,10 @@ def _ytd(c: Company, years_note: list[str]) -> str:
                 continue
             ps = bool(PER_SHARE.search(str(r["concept"])))
             f_ = kmap.get(r["concept"])
-            ltm = f_ + a - b if not ps and all(is_num(x) for x in (f_, a, b)) else None
+            # balances and share counts are not summed ("Cash at beginning of period" had been)
+            flowish = not ps and not SHARE_COUNT.search(str(r["concept"])) and not re.search(
+                r"(?i)beginning of|end of (the )?(period|year)|outstanding", str(r.get("label")))
+            ltm = f_ + a - b if flowish and all(is_num(x) for x in (f_, a, b)) else None
             rows.append([str(r.get("label")), money(a, ps), money(b, ps), money(f_, ps) if is_num(f_) else "", money(ltm) if ltm is not None else ""])
         out += [f"**{name}**", "", md_table(["USD millions", cur, prior, f"10-K {fy0}", "LTM"], rows), ""]
     out.append(f"_LTM = latest fiscal year ({k.form} filed {k.filing_date}, accession {k.accession_no}) + current YTD - prior-year YTD, "

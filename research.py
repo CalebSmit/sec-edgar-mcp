@@ -48,6 +48,10 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
     by_period = [f for f in items if str(tools.period(f) or "").startswith(w)]
     by_filed = [f for f in items if str(f.filing_date).startswith(w)]
     hit = (by_period or by_filed)
+    if len(hit) > 1 and form.upper().startswith("8-K"):
+        # several 8-Ks on one day (Huntington's dividend and its earnings release): the earnings release first.
+        # An 8-K's period is its event date, so the same-day ones match by period, not only by filing date.
+        hit = sorted(hit, key=lambda f: "2.02" not in str(getattr(f, "items", "") or ""))
     if not hit and re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
         # a period end given as a calendar date: SiteOne's quarter ended 2026-06-28, not 06-30
         target = date.fromisoformat(w)
@@ -131,7 +135,7 @@ def newest_periodic(c):
     return max(cands, key=lambda x: str(x.filing_date))
 
 
-NOTE_SYNONYMS = {"debt": ["debt", "borrowing", "credit", "financing", "notes payable", "obligations", "loans"],
+NOTE_SYNONYMS = {"debt": ["debt", "notes payable", "borrowing", "long-term obligations", "loans", "credit", "financing"],
                  "leases": ["lease"], "acquisitions": ["acquisition", "business combination"],
                  "taxes": ["income tax", "taxes"], "pension": ["pension", "retirement", "postretirement", "benefit plans"],
                  "revenue": ["revenue"], "segments": ["segment"], "commitments": ["commitment", "contingenc"]}
@@ -299,7 +303,7 @@ def _companyfacts(cik: int) -> dict:
 # 2018 under ASC 606), so a series on one tag alone stops: Oshkosh's "Revenues" ended in 2018.
 SYNONYMS = [
     ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax",
-     "SalesRevenueNet", "SalesRevenueGoodsNet"],
+     "SalesRevenueNet", "SalesRevenueGoodsNet", "Revenue", "RevenueFromContractsWithCustomers"],   # the last two IFRS (Toyota)
     ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"],
     ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"],
     ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],

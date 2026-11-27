@@ -39,7 +39,7 @@ def _q(vals: list[float], p: float) -> float:
 
 
 METRICS = [("EV / Revenue", "ev", "revenue"), ("EV / EBITDA", "ev", "ebitda"), ("EV / EBIT", "ev", "ebit"),
-           ("P / E", "mcap", "net_income"), ("P / B", "mcap", "equity")]
+           ("P / E", "mcap", "net_income"), ("P / B", "mcap", "equity"), ("P / TBV", "mcap", "tangible")]
 
 
 def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None = None) -> tuple[str, list[dict]]:
@@ -81,9 +81,9 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
                          f"discontinued operations was {money(L['net_income'])}")
         ni = L.get("net_income_cont") if is_num(L.get("net_income_cont")) else L.get("net_income")
         dens = {"revenue": L.get("revenue"), "ebitda": L.get("ebitda"), "ebit": L.get("ebit"), "net_income": ni,
-                "equity": B.get("equity")}
+                "equity": B.get("equity"), "tangible": B.get("tangible_equity")}
         row = [t + (f" ({cur})" if cur != "USD" else ""), s["basis"].replace(" ended ", " "), f"{float(p):,.2f}", money(mcap), money(ev),
-               money(L.get("revenue")), money(L.get("ebitda"))]
+               money(L.get("revenue")), "n/m" if kind else money(L.get("ebitda"))]
         rec = {"ticker": t, "company": c.name, "currency": cur, "basis": s["basis"], "price": float(p), "price_source": psrc,
                "shares": s["shares"], "market_cap": mcap, "ev": ev, "ltm_revenue": dens["revenue"], "ltm_ebitda": dens["ebitda"],
                "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"],
@@ -101,6 +101,13 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
             # Blue Bird's P/E of 6.4x rested on a $160.5M non-taxable remeasurement gain
             notes.append(f"{t}: non-operating items are {money(pre - (ebit_ - intr))} ($M) of pretax income {money(pre)}: "
                          "P/E rests on them (a gain, a remeasurement, investment income); check footnotes before using it")
+        # acquisitions inside the LTM window: the figures are not pro forma (Fifth Third and Comerica, PSA and NSA)
+        acq = analysis.acquisitions_paid(s)
+        deal = [e for e in analysis.events(c, as_of=as_of) if "acquisition" in e]
+        if (is_num(acq) and is_num(L.get("revenue")) and L["revenue"] and acq / L["revenue"] > 0.02) or deal:
+            notes.append(f"{t}: not pro forma: " + (f"{money(acq)} ($M) paid for acquisitions in the LTM window" if is_num(acq) and acq else
+                         "an acquisition closed in the last 13 months (8-K item 2.01)") +
+                         "; the LTM holds the acquired business only from its closing date, while shares and balance sheet are combined")
         if B["debt"] is None and not kind:
             notes.append(f"{t}: no debt line found on the balance sheet; EV counts none.")
         if kind:
