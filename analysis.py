@@ -370,7 +370,8 @@ def snapshot(c, f, all_filings) -> dict:
                 notes.append(f"the fiscal year ended {icol[:10]} has 53 weeks ({days} days): about 2% more revenue than a "
                              "52-week year, which flatters growth against it and weakens growth in the year after")
     else:
-        k = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(f.filing_date)), None)
+        k = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and x.form.upper() != "10-KT"
+                  and str(x.filing_date) < str(f.filing_date)), None)
         if k is None:
             raise UserError(f"{c.name}: no 10-K before the {f.form} of {f.filing_date}, so no LTM.")
         used.append(k)
@@ -379,6 +380,15 @@ def snapshot(c, f, all_filings) -> dict:
         qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
         if len(qi) < 2 or len(qc) < 2:
             raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no prior-year YTD column, so no LTM.")
+        # The year to date must start where the 10-K's fiscal year ended: about 91 days a quarter. Ferguson
+        # moved from a July to a December year-end; its fiscal year to July 2025 + calendar 2026 to June -
+        # calendar 2025 to June skipped August to December 2025 and was taken for an LTM.
+        qn = next((int(m.group(1)) for x in inc.columns for m in [re.search(r"\(Q(\d)\)$", str(x))] if m), None)
+        gap = (datetime.fromisoformat(tools.period(f)) - datetime.fromisoformat(tools.period(k))).days
+        if qn and abs(gap - 91 * qn) > 25:
+            raise CalendarChange(f"{c.name}: the {f.form} for Q{qn} to {tools.period(f)} does not follow the fiscal year in the "
+                                 f"{k.form} to {tools.period(k)} ({gap} days apart): the fiscal calendar changed, so no LTM can "
+                                 "be built from these filings")
         fy_i, fy_c = income_lines(kinc, _col(kinc, "FY")[0]), None
         cur_i, pri_i = income_lines(inc, qi[0]), income_lines(inc, qi[1])
         lines = {}
@@ -453,6 +463,23 @@ def an(word: str) -> str:
     return ("an " if word[:1].lower() in "aeiou" else "a ") + word
 
 
+class CalendarChange(UserError):
+    """The latest 10-Q does not continue the latest fiscal year: no LTM can be built."""
+
+
+def latest_snapshot(c, fl) -> dict:
+    """The newest snapshot; after a fiscal calendar change, the latest fiscal year instead, with a note."""
+    try:
+        return snapshot(c, fl[0], fl)
+    except CalendarChange as e:
+        annual = [f for f in fl if f.form.startswith(tools.ANNUAL) and f.form.upper() != "10-KT"]
+        if not annual:
+            raise
+        s = snapshot(c, annual[0], fl)
+        s["notes"].append(str(e).split(": ", 1)[-1] + "; the latest fiscal year is used instead of LTM")
+        return s
+
+
 def financial_kind(c) -> str:
     """'bank' or 'insurer' when EBITDA and EV/EBITDA mean little for the company (SIC 6000-6299 and 6311-6411), else ''.
 
@@ -509,7 +536,16 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
                 return c, now, prev
         raise UserError(f"{c.name}: no filing for the period a year before {end.date()}, and no two consecutive fiscal years "
                         "to compare (a recent listing or a changed fiscal calendar).")
-    now, prev = snapshot(c, latest, fl), snapshot(c, prior, fl)
+    try:
+        now = snapshot(c, latest, fl)
+    except CalendarChange as e:
+        annual = [f for f in fl if f.form.startswith(tools.ANNUAL) and f.form.upper() != "10-KT"]
+        if len(annual) < 2:
+            raise
+        now, prev = snapshot(c, annual[0], fl), snapshot(c, annual[1], fl)
+        now["notes"].append(str(e).split(": ", 1)[-1] + "; the last two fiscal years are compared instead")
+        return c, now, prev
+    prev = snapshot(c, prior, fl)
     _restated(latest, prior, now)
     return c, now, prev
 
@@ -554,6 +590,51 @@ def _mdna(f) -> str:
     # MD&A sentences were missing from the margin bridge.
     key = tools.ITEM_KEYS["mdna"].get(tools.kind_of(f))
     return tools.item_text(f, key) if key else ""
+
+
+ONE_TIME = re.compile(r"(?i)\b(one-time|non-?recurring|divest|loss(es)? on (the )?(sale|disposal|divestiture|extinguishment)|"
+                      r"gain(s)? on (the )?(sale|disposal)|impairment|restructuring|severance|settlement|write-?(down|off)|"
+                      r"transaction(-related)? costs|integration costs|acquisition-related costs|litigation)")
+AMOUNT = re.compile(r"\$\s?\d[\d,.]*\s*(million|billion|thousand)?|\d[\d,.]*\s*(million|billion)")
+
+
+def one_time_sentences(f, limit: int = 4, max_len: int = 360) -> list[str]:
+    """MD&A sentences naming a one-time item with an amount: what an analyst may normalize."""
+    text = tools._cached("mdna:" + f.accession_no, lambda: _mdna(f))
+    out, seen = [], []
+    for para in re.split(r"\n\s*\n", text):
+        para = " ".join(para.split())
+        if len(para) < 80 or re.search(r"(?i)forward-looking|critical accounting", para):
+            continue
+        for s in re.split(r"(?<=[.!?])\s+(?=[A-Z(])", para):
+            if len(s) < 50 or not ONE_TIME.search(s) or not AMOUNT.search(s) or len(re.findall(r"\d[\d,.]*", s)) > 6:
+                continue      # (more than six numbers: a table row read as a sentence)
+            if re.search(r"[─-╿]{3}", s) or sum(ch.isdigit() for ch in s) > 0.2 * len(s):
+                continue
+            words = set(re.findall(r"[a-z]+", s.lower()))
+            if any(len(words & w) / max(1, len(words | w)) > 0.6 for w in seen):
+                continue
+            seen.append(words)
+            out.append(s if len(s) <= max_len else s[:max_len] + " [...]")
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def acquisitions_paid(snap) -> float | None:
+    """Cash paid for acquisitions over the snapshot's period (LTM or fiscal year), from the cash flow statements."""
+    try:
+        f = snap["filing"]
+        cf_ = statements(f)["cf"]
+        val = lambda df, col: abs(_std(df, col, "AcquisitionsNet") or 0.0)
+        if f.form.startswith(tools.ANNUAL):
+            return val(cf_, _col(cf_, "FY")[0])
+        k = snap["used"][1]
+        kcf = statements(k)["cf"]
+        qc = _col(cf_, "YTD")
+        return val(kcf, _col(kcf, "FY")[0]) + val(cf_, qc[0]) - val(cf_, qc[1])
+    except Exception:
+        return None
 
 
 def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
@@ -768,10 +849,15 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
         if oth and "Other operating items" in parts and abs(parts["Other operating items"]) >= 0.0025:
             block += ["Inside \"other operating items\" (LTM, a year earlier -> latest; \"charge\" lowers EBIT, \"income\" raises it):", ""] + [f"- {x}" for x in oth] + [""]
         ev_ = events(c, as_of=as_of)
-        if g is not None and g > 0.15 and any("acquisition" in e for e in ev_):
-            block += [f"**Revenue grew {g:.0%} and an acquisition closed in the window: the LTM figures include the acquired "
-                      "business only from its closing date, so they are not pro forma. Growth and margins mix the deal with the "
-                      "existing business.**", ""]
+        acq = acquisitions_paid(now)
+        big_acq = is_num(acq) and is_num(rb) and rb and acq / rb > 0.02
+        if (g is not None and g > 0.15 and any("acquisition" in e for e in ev_)) or big_acq:
+            # SiteOne and Ferguson buy businesses every quarter without an item 2.01 8-K: the cash paid for
+            # acquisitions is the wider test.
+            why = (f"{money(acq)} ($M) was paid for acquisitions in the window ({acq / rb:.1%} of revenue)" if big_acq
+                   else f"revenue grew {g:.0%} and an acquisition closed in the window")
+            block += [f"**Not pro forma: {why}. The LTM figures include acquired businesses only from their closing dates, "
+                      "so growth and margins mix the deals with the existing business.**", ""]
         if ev_:
             block += ["8-K events in the last 13 months:", ""] + [f"- {x}" for x in ev_] + [""]
         if include_mdna:
@@ -784,6 +870,14 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
                     what = "the fiscal year" if f.form.startswith("10-K") else "the quarter and year to date"
                     block += [f"What management says about {what} ({f.form} filed {f.filing_date}, MD&A):", ""]
                     block += [f"> {x}" for x in sents] + [""]
+            # One-time items with an amount, from the same MD&As: Grainger's $196M divestiture loss sat in SG&A
+            # and was the whole of its SG&A move, and the margin-driver sentences did not include it.
+            once = []
+            for f in mds:
+                once += [(f, x) for x in one_time_sentences(f)]
+            if once:
+                block += ["One-time items management names, with amounts (candidates for normalizing; check which period each falls in):", ""]
+                block += [f"> {x} ({f.form} filed {f.filing_date})" for f, x in once[:6]] + [""]
         detail += block
         for f in {x.accession_no: x for x in now["used"] + prev["used"]}.values():
             sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")

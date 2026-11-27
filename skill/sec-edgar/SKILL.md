@@ -56,7 +56,11 @@ python scripts/sec.py multiples CAT DE CNH AGCO --prices CAT=561.31,DE=471.20,CN
 
 **Valuation date.** If the user gives one (or says "as of"), pass `--as-of YYYY-MM-DD` to `margins`, `ev`,
 `ratios`, `multiples` and `pack`: only filings made public by that date are used (known or knowable), and the
-prices must be as of that date too. Without it, everything is the latest filing.
+prices must be as of that date too. Without it, everything is the latest filing. `history` takes `--as-of` as
+well; for `notes`, `footnotes`, `facts` and `read`, pick the filing with `--which` (a date finds the nearest
+period). After a fiscal calendar change the output says no LTM can be built and uses the latest fiscal year:
+say so, and that it may be stale against the valuation date. A ticker that is not found may belong to a company
+taken over or delisted: search for its name or the buyer.
 
 Answering "why", in this order:
 1. Lead with the comp-set table, then one short paragraph per company.

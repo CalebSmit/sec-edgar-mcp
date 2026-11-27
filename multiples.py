@@ -26,7 +26,7 @@ def _latest(t: str, as_of: str | None = None):
     fl = analysis._forms(c, as_of=as_of)
     if not fl:
         raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR.")
-    return c, analysis.snapshot(c, fl[0], fl)
+    return c, analysis.latest_snapshot(c, fl)
 
 
 def _q(vals: list[float], p: float) -> float:

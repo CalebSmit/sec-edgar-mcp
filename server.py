@@ -184,13 +184,13 @@ async def find_facts(ticker: str, keyword: str, form: str | None = None, which: 
 
 
 @mcp.tool(annotations=READ)
-async def fact_history(ticker: str, concept: str, period: str = "annual", limit: int = 12) -> str:
+async def fact_history(ticker: str, concept: str, period: str = "annual", limit: int = 12, as_of: str | None = None) -> str:
     """One tagged figure over many years or quarters (period="annual" or "quarterly"), each value with the filing
     it came from; where a period was restated, the latest filed value. concept: an XBRL name
     ("RevenueFromContractWithCustomerExcludingAssessedTax", "ShareBasedCompensation", "PaymentsForRepurchaseOfCommonStock")
     or a word ("dividends"). Tags that mean the same thing (Revenues and its ASC 606 successor) are merged."""
     import research
-    return await _run(research.fact_history, ticker, concept, period, limit)
+    return await _run(research.fact_history, ticker, concept, period, limit, as_of)
 
 
 @mcp.tool(annotations=READ)

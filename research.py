@@ -48,6 +48,11 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
     by_period = [f for f in items if str(tools.period(f) or "").startswith(w)]
     by_filed = [f for f in items if str(f.filing_date).startswith(w)]
     hit = (by_period or by_filed)
+    if not hit and re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
+        # a period end given as a calendar date: SiteOne's quarter ended 2026-06-28, not 06-30
+        target = date.fromisoformat(w)
+        near = [f for f in items if tools.period(f) and abs((date.fromisoformat(tools.period(f)) - target).days) <= 10]
+        hit = sorted(near, key=lambda f: abs((date.fromisoformat(tools.period(f)) - target).days))
     if not hit:
         have = ", ".join(f"{tools.period(f)} (filed {f.filing_date})" for f in items[:8])
         raise UserError(f"No {form} of {c.name} for {w}. Recent ones: {have}.")
@@ -189,8 +194,14 @@ def get_notes(ticker: str, note: str | None = None, form: str | None = None, whi
                     + (f"; also: {others}" if others else "") + "._\n\n")
     if pick is None:
         raise UserError(f'No note matching "{note}". Notes: ' + "; ".join(f"{n.number} {n.title}" for n in notes))
-    part, nt = window(pick.to_markdown(), offset, max_chars)
-    return f"## {c.name}: {f.form} filed {f.filing_date}\n\n{lead}{part}\n\n{nt}" + source(c, f)
+    md = pick.to_markdown()
+    if re.search(r"(?i)in thousands", md[:4000]) and not re.search(r"(?i)in millions", md[:4000]):
+        # Watsco's notes are in thousands; everything else this Skill prints is in millions
+        lead += "**Amounts in this note are in thousands, as the filing states them.**\n\n"
+    part, nt = window(md, offset, max_chars)
+    units = ("\n\n_Amounts in a note are as the filing prints them, in the units its statements use (often thousands, not "
+             "millions): check the units before comparing with the millions elsewhere in these tools._")
+    return f"## {c.name}: {f.form} filed {f.filing_date}\n\n{lead}{part}\n\n{nt}{units}" + source(c, f)
 
 
 # ---------- tagged figures in one filing ----------
@@ -283,7 +294,7 @@ SYNONYMS = [
 ]
 
 
-def fact_history(ticker: str, concept: str, period: str = "annual", limit: int = 12) -> str:
+def fact_history(ticker: str, concept: str, period: str = "annual", limit: int = 12, as_of: str | None = None) -> str:
     """One XBRL concept over time, from the SEC's company facts, each value with the filing it came from.
 
     Where a period was reported more than once (a later 10-K restating it), the latest filed value is
@@ -331,7 +342,7 @@ def fact_history(ticker: str, concept: str, period: str = "annual", limit: int =
                 ok = (80 <= days <= 100) if quarterly else (350 <= days <= 380)
             else:   # instants: balance sheet figures; quarterly takes every one, annual only 10-K year ends
                 ok = True if quarterly else str(p.get("form", "")).startswith(("10-K", "20-F", "40-F")) and p.get("fp") == "FY"
-            if not ok:
+            if not ok or (as_of and str(p.get("filed", "")) > as_of):     # known by the valuation date
                 continue
             key = (start, end, unit)
             if key not in rows_by_period or p.get("filed", "") > rows_by_period[key].get("filed", ""):

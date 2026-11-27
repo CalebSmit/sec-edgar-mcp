@@ -131,7 +131,7 @@ def fmt(k, v):
 def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dict:
     c = tools.company(ticker)
     fl = analysis._forms(c, as_of=as_of)
-    tenks = [f for f in fl if f.form.startswith(tools.ANNUAL)]
+    tenks = [f for f in fl if f.form.startswith(tools.ANNUAL) and f.form.upper() != "10-KT"]
     if not tenks:
         raise UserError(f"{c.name} has no 10-K, 20-F or 40-F on EDGAR.")
     flows, stocks, used, notes = {}, {}, [], set()
@@ -174,6 +174,15 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
             notes.add("no cost of revenue line: gross margin, DIO and DPO are blank")
     # LTM from the latest 10-Q after the latest 10-K
     q = next((f for f in fl if f.form.startswith("10-Q") and str(f.filing_date) > str(tenks[0].filing_date)), None)
+    if q is not None:
+        # the same continuity test as the margin bridge (Ferguson's changed fiscal year)
+        qinc = analysis.statements(q)["inc"]
+        qn = next((int(m.group(1)) for x in qinc.columns for m in [re.search(r"\(Q(\d)\)$", str(x))] if m), None)
+        gap = (date.fromisoformat(tools.period(q)) - date.fromisoformat(tools.period(tenks[0]))).days
+        if qn and abs(gap - 91 * qn) > 25:
+            notes.add(f"no LTM: the {q.form} to {tools.period(q)} does not follow the fiscal year to {tools.period(tenks[0])} "
+                      "(the fiscal calendar changed)")
+            q = None
     if q is not None:
         st, kst = analysis.statements(q), analysis.statements(tenks[0])
         qi, qc = analysis._col(st["inc"], "YTD"), analysis._col(st["cf"], "YTD")

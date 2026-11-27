@@ -98,7 +98,9 @@ def company(ident: str) -> Company:
     except Exception:
         c = None
     if c is None or getattr(c, "not_found", False):
-        raise UserError(f'No SEC registrant found for "{ident}". Try search_company with the name.')
+        raise UserError(f'No SEC registrant found for "{ident}". A ticker drops out of the SEC list when the company is taken '
+                        "over or delisted (Beacon Roofing, BECN, became part of QXO in 2025): search for the name, or for the "
+                        "buyer, with search_company; fulltext finds who mentions it.")
     return c
 
 
@@ -379,7 +381,9 @@ def search_company(query: str) -> str:
     if not cands:
         res = find_company(q, top_n=8)
         if res is None or res.empty:
-            raise UserError(f'Nothing on EDGAR matches "{q}".')
+            raise UserError(f'Nothing on EDGAR matches "{q}". If it was a listed company, it may have been taken over or '
+                            "delisted (its ticker then leaves the SEC list): search for the company's full name or its buyer, "
+                            "or fulltext for the name to see who reported the deal.")
         ciks = list(res.ciks)[:8]
         cands = [company(str(ciks[0]))]
         if len(ciks) > 1:
@@ -700,7 +704,9 @@ def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K"
     text = full_text(f)
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     pat = re.compile(re.escape(kw).replace(r"\ ", r"[\s-]+"), re.I)
-    hits = [i for i, p in enumerate(paras) if pat.search(p)]
+    # A table-of-contents line ("Executive Compensation ..... 45") is not a match worth showing
+    toc = re.compile(r"^.{0,120}?(\.{4,}|\s{3,})\s*\d{1,3}\s*$", re.S)
+    hits = [i for i, p in enumerate(paras) if pat.search(p) and not (len(p) < 160 and toc.match(p))]
     max_matches = max(1, min(int(max_matches or 8), 25))
     out = [f'## "{kw}" in {c.name}\'s {f.form} filed {f.filing_date}', "",
            f"{len(hits)} paragraph(s) mention it. Showing {min(len(hits), max_matches)}, each with the paragraph before and after.", ""]
@@ -759,6 +765,8 @@ def _peer_row(t: str) -> tuple[list[str], str]:
         notes.append(f'D&A = "{da_lab}"')
     capex = fin.get_capital_expenditures(0)
     g = rev0 / rev1 - 1 if is_num(rev0) and is_num(rev1) and rev1 else None
+    if g is not None and g > 1:      # QXO: 11,925% after buying Beacon
+        notes.append(f"revenue more than doubled ({g:.0%}): an acquisition or a new business, not organic growth")
     fye = str(getattr(c, "fiscal_year_end", "") or "")
     row = [ticker_of(c) or t.upper(), c.name, str(c.sic or ""), fye[:2] + "/" + fye[2:] if len(fye) == 4 else fye,
            fy[0].replace(" (FY)", "") if fy else "", money(rev0), pct(g), pct(gp / rev0) if is_num(gp) and is_num(rev0) and rev0 else "",

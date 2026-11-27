@@ -97,7 +97,7 @@ def main() -> int:
     p = sub.add_parser("read"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--section"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
     p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
-    p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12)
+    p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12); p.add_argument("--as-of")
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40)
     p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx"); p.add_argument("--as-of")
@@ -149,7 +149,7 @@ def main() -> int:
             "read": lambda: __import__("research").read_filing(a.ticker, a.form, a.which, a.section, a.offset, a.max_chars),
             "notes": lambda: __import__("research").get_notes(a.ticker, a.note, a.form, a.which, a.offset),
             "facts": lambda: __import__("research").find_facts(a.ticker, a.keyword, a.form, a.which, a.limit),
-            "history": lambda: __import__("research").fact_history(a.ticker, a.concept, "quarterly" if a.quarterly else "annual", a.limit),
+            "history": lambda: __import__("research").fact_history(a.ticker, a.concept, "quarterly" if a.quarterly else "annual", a.limit, a.as_of),
             "fulltext": lambda: __import__("research").search_edgar(a.query, [t for t in a.tickers.split(",") if t] or None,
                                                                     [x for x in a.forms.split(",") if x] or None, a.start, a.end, a.limit),
             "peers": lambda: tools.compare_gpc_peers(a.tickers),
