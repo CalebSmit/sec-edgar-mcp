@@ -176,6 +176,10 @@ def _by_heading(text: str, num: str) -> str:
     return best
 
 
+SECTION_END = re.compile(r"(?im)^[ \t]*(report of independent registered public accounting firm|management['’]s report on internal control|"
+                         r"(consolidated )?statements? of (consolidated )?(income|operations|earnings)|supplemental information \(unaudited\))[ \t]*$")
+
+
 def _by_caption(text: str, caption: str) -> str:
     """Text under a caption, for 10-Ks whose item only says 'See the information under the caption
     "Management's Discussion and Analysis"' (Deere). The longest run after any occurrence, to the next
@@ -183,11 +187,20 @@ def _by_caption(text: str, caption: str) -> str:
     esc = re.escape(caption).replace("\\ ", "\\s+")
     pat = re.compile(re.sub("['\u2019]", lambda m: "['\u2019]", esc), re.I)     # either apostrophe
     heads = [m.start() for m in ITEM_HEAD.finditer(text)]
-    best = ""
+    best, best_key = "", (False, 0)
     for m in pat.finditer(text):
+        # A heading stands on its own line; a mention inside a sentence ("...the MD&A section of our 2023
+        # Form 10-K") does not, and starting there began Deere's MD&A halfway through.
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.end())
+        line = text[ls: le if le >= 0 else len(text)].strip()
+        heading = len(line) <= len(caption) + 25
         end = next((h for h in heads if h > m.end() + 200), len(text))
-        if end - m.start() > len(best):
-            best = text[m.start(): min(end, m.start() + 150000)]
+        stop = SECTION_END.search(text, m.end() + 2000, end)      # the auditor's report or the statements follow it
+        end = stop.start() if stop else end
+        key = (heading, end - m.start())
+        if key > best_key:
+            best_key, best = key, text[ls if heading else m.start(): min(end, m.start() + 150000)]
     return best
 
 
@@ -209,7 +222,9 @@ def item_text(f, key: str, doc=None) -> str:
         if m or not text:
             full = _cached("text:" + f.accession_no, lambda: clean_text(_filing_text(f)))
         if m:
-            found = _by_caption(full, m.group(1))
+            # 'under the caption "Management's Discussion and Analysis."': the period is the sentence's, and
+            # with it the caption matched only the cross-reference itself, never the heading.
+            found = _by_caption(full, m.group(1).strip().rstrip(".,;:").strip())
             if len(found) > len(text):
                 text = found
         elif not text and key.lower().startswith("item"):
@@ -555,6 +570,8 @@ def _segment_rows(xb, concepts: list[str]) -> tuple[list[list[str]], list[str]]:
     rows = []
     for (kind, label, metric), v in sorted(table.items(), key=lambda kv: (kv[0][0], kv[0][2], -(kv[1].get(ends[0]) or 0))):
         cur, prev = v.get(ends[0]), v.get(ends[1]) if len(ends) > 1 else None
+        if all(not is_num(x) or abs(x) < 5e5 for x in (cur, prev)):      # members tagged at zero (Deere's "Argentina")
+            continue
         g = (cur / prev - 1) if is_num(cur) and is_num(prev) and prev else None
         rows.append([kind, label, metric, money(cur), money(prev), pct(g)])
     return rows, ends
@@ -567,7 +584,8 @@ def get_segment_and_mda(ticker: str, max_chars: int = 15000, offset: int = 0) ->
     out = [f"## {c.name}: segments and MD&A, {f.form} filed {f.filing_date}", ""]
     try:
         res = _segment_rows(tk.financials.xb, ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
-                                               "SalesRevenueNet", "OperatingIncomeLoss"])
+                                               "SalesRevenueNet", "OperatingIncomeLoss", "ifrs-full:Revenue",
+                                               "ifrs-full:ProfitLossFromOperatingActivities"])
     except Exception:
         res = ([], [])
     if res[0]:
@@ -717,10 +735,27 @@ def list_filings(ticker: str, form: str = "10-K", limit: int = 10) -> str:
     if fl is None or not len(fl):
         raise UserError(f"{c.name} has no {form} filings on EDGAR.")
     limit = max(1, min(int(limit or 10), 50))
-    rows = [[f.form, str(f.filing_date), str(period(f) or ""), f.accession_no, f.homepage_url]
-            for f in list(fl.head(limit))]
-    return f"## {c.name}: {form or 'all'} filings, newest first\n\n" + md_table(
-        ["Form", "Filed", "Period", "Accession number", "URL"], rows) + source(c)
+    heads = list(fl.head(limit))
+    eightk = any(str(f.form).startswith("8-K") for f in heads)
+    rows = []
+    for f in heads:
+        row = [f.form, str(f.filing_date), str(period(f) or ""), f.accession_no, f.homepage_url]
+        if eightk:      # an 8-K's item numbers say what it is about, from the filing list (no download)
+            its = [i.strip() for i in str(getattr(f, "items", "") or "").split(",") if i.strip()]
+            row.insert(3, "; ".join(f"{i} {EIGHT_K_ITEMS.get(i, '')}".strip() for i in its))
+        rows.append(row)
+    cols = ["Form", "Filed", "Period"] + (["Items"] if eightk else []) + ["Accession number", "URL"]
+    note = ("\n\n_Item 2.02 is an earnings release (read it: read --form 8-K --which <filed date> --section EX-99.1)._"
+            if eightk else "")
+    return f"## {c.name}: {form or 'all'} filings, newest first\n\n" + md_table(cols, rows) + note + source(c)
+
+
+EIGHT_K_ITEMS = {"1.01": "material agreement", "1.02": "agreement ended", "1.03": "bankruptcy", "1.05": "cybersecurity incident",
+                 "2.01": "acquisition or disposal", "2.02": "results (earnings)", "2.03": "new debt", "2.04": "debt accelerated",
+                 "2.05": "exit or restructuring", "2.06": "impairment", "3.01": "delisting notice", "3.02": "unregistered equity sale",
+                 "3.03": "rights modified", "4.01": "auditor change", "4.02": "NON-RELIANCE (restatement)", "5.01": "change in control",
+                 "5.02": "officers or directors", "5.03": "bylaws or fiscal year", "5.07": "shareholder vote", "7.01": "Reg FD",
+                 "8.01": "other events", "9.01": "exhibits"}
 
 
 def get_filing_section(ticker: str, item: str, form: str = "10-K", offset: int = 0, max_chars: int = 15000) -> str:

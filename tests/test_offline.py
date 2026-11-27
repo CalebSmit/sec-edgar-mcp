@@ -301,6 +301,32 @@ class Ratios(unittest.TestCase):
         self.assertIsNone(ratios.compute(dict(L, op_income=-500.0, pretax=None), B)["Debt / EBITDA"])   # negative EBITDA: n/m
 
 
+import workbook  # noqa: E402
+
+
+class Workbook(unittest.TestCase):
+    def test_scaled_formatted_and_sourced(self):
+        import tempfile
+        from openpyxl import load_workbook
+        md = ("## x\n\n---\n**Sources (SEC EDGAR)**\n\n| Ticker | Form | Filed | Period | Accession number | URL |\n|---|---|---|---|---|---|\n"
+              "| CAT | 10-Q | 2026-11-04 | 2026-09-30 | 0000018230-26-000057 | https://www.sec.gov/x |\n")
+        src = workbook.sources_from_md(md)
+        self.assertEqual(src[0]["accession_number"], "0000018230-26-000057")
+        rows = [{"ticker": "CAT", "revenue_latest": 77_773e6, "ebitda_margin_latest": 0.214, "change_bps": 36.4,
+                 "ev_ebitda_latest": 14.2, "Debt / EBITDA": 2.7}]
+        with tempfile.TemporaryDirectory() as d:
+            p = workbook.write(d + "/t.xlsx", {"Margins": rows}, src)
+            wb = load_workbook(p)
+            ws = wb["Margins"]
+            heads = [c.value for c in ws[1]]
+            self.assertIn("revenue_latest ($M)", heads)
+            row = {h: c for h, c in zip(heads, ws[2])}
+            self.assertAlmostEqual(row["revenue_latest ($M)"].value, 77_773.0)
+            self.assertIn("%", row["ebitda_margin_latest"].number_format)
+            self.assertIn('"x"', row["Debt / EBITDA"].number_format)
+            self.assertEqual(wb["Sources"]["F2"].hyperlink.target, "https://www.sec.gov/x")
+
+
 import screen  # noqa: E402
 
 

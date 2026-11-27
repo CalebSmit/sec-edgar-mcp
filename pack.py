@@ -1,0 +1,42 @@
+"""One command, one workbook: the comp-set pack.
+
+For a comp set: the EBITDA margin bridge, ratios, and (when prices are given)
+the EV bridge, each a formatted sheet, plus a Sources sheet listing every filing
+used. The Markdown answer is the headline tables of each; the workbook has all
+of it. The statements are extracted once per filing and shared, so the pack
+costs little more than the margin bridge alone.
+"""
+from __future__ import annotations
+
+import analysis
+import ratios
+import workbook
+from tools import UserError
+
+
+def _head(md: str) -> str:
+    """An analysis's opening tables and notes, up to the per-company detail."""
+    cut = md.find("\n### ")
+    return md if cut < 0 else md[:cut]
+
+
+def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = None, as_of: str | None = None,
+         years: int = 3, include_mdna: bool = False) -> str:
+    ts = [t.strip().upper() for t in tickers if t.strip()]
+    if not ts:
+        raise UserError("Give at least one ticker.")
+    m_md, m_data = analysis.ebitda_margin_bridge(ts, include_mdna)
+    r_md, r_data = ratios.ratios(ts, years)
+    sheets = {"EBITDA margin bridge": m_data, "Ratios": r_data}
+    parts = [_head(m_md), _head(r_md)]
+    mds = [m_md, r_md]
+    if prices:
+        e_md, e_data = analysis.ev_bridge(ts, prices, as_of)
+        sheets["EV bridge"] = e_data
+        parts.append(_head(e_md))
+        mds.append(e_md)
+    srcs = [s for md in mds for s in workbook.sources_from_md(md)]
+    workbook.write(path, sheets, srcs)
+    return ("\n\n".join(parts) + f"\n\n**Workbook written: {path}** (sheets: {', '.join(sheets)}, Sources; "
+            f"{len({s.get('accession_number') for s in srcs})} filings). The per-company detail, the lines inside \"other "
+            "operating items\" and the 8-K events are in the margins command's output: run it for the full why.")

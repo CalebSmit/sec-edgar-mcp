@@ -10,7 +10,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY tools.py analysis.py research.py screen.py ratios.py owners.py changes.py server.py ./
+COPY tools.py analysis.py research.py screen.py ratios.py owners.py changes.py workbook.py pack.py server.py ./
 
 # Run as a user without root; the edgartools cache lives in /data.
 RUN useradd --create-home --uid 10001 app && mkdir -p /data/edgar && chown -R app /data

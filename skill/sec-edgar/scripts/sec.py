@@ -11,6 +11,7 @@
     python sec.py margins CAT DE CNH AGCO [--no-mdna] [--xlsx comps.xlsx]
     python sec.py ev CAT DE AGCO [--prices CAT=561.31:573.73,DE=...] [--as-of 2026-11-27] [--xlsx comps.xlsx]
     python sec.py ratios CAT DE AGCO [--years 3] [--xlsx ratios.xlsx]
+    python sec.py pack CAT DE AGCO [--prices CAT=561.31:573.73,...] [--xlsx comp_set.xlsx]
     python sec.py screen --like CAT [--sic 3523,3531] [--min-revenue 500] [--max-revenue 20000]
     python sec.py owners OSK [--days 365]
     python sec.py changes OSK 1A [--form 10-K] [--which 2025]
@@ -38,6 +39,35 @@ except ModuleNotFoundError as e:
     sys.exit(f"Missing package ({e.name}). Run: pip install -q edgartools  (add --break-system-packages if pip refuses)")
 
 
+def _tickers(args: list[str]) -> list[str]:
+    """Tickers from the command line; a .txt or .csv file among them is read as a saved comp set
+    (tickers separated by commas, spaces or new lines; # starts a comment)."""
+    import re
+    out = []
+    for x in args:
+        p = Path(x)
+        if p.suffix.lower() in (".txt", ".csv") and p.exists():
+            for line in p.read_text(encoding="utf-8").splitlines():
+                line = line.split("#")[0]
+                out += [t for t in re.split(r"[,\s;]+", line) if t and not t.lower() in ("ticker", "tickers", "symbol")]
+        else:
+            out.append(x)
+    return list(dict.fromkeys(t.upper() for t in out))
+
+
+def _prices(spec: str) -> dict:
+    """"CAT=561.31:573.73,DE=471.2:410.15" -> {"CAT": [561.31, 573.73], ...}"""
+    prices = {}
+    for part in filter(None, (spec or "").split(",")):
+        t, _, v = part.partition("=")
+        now_, _, then_ = v.partition(":")
+        try:
+            prices[t.strip().upper()] = [float(now_), float(then_)]
+        except ValueError:
+            raise SystemExit(f'Prices must be numbers, TICKER=now:year_ago (got "{part}").')
+    return prices
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="sec.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -58,11 +88,19 @@ def main() -> int:
     p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx")
     p = sub.add_parser("owners"); p.add_argument("ticker"); p.add_argument("--days", type=int, default=365); p.add_argument("--max-filings", type=int, default=80)
     p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
+    p = sub.add_parser("pack"); p.add_argument("tickers", nargs="+"); p.add_argument("--xlsx", default="comp_set.xlsx"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--years", type=int, default=3)
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
+    if hasattr(a, "tickers"):
+        a.tickers = _tickers(a.tickers)
     try:
         tools.configure()
+        if a.cmd == "pack":
+            import pack
+            sys.stdout.reconfigure(encoding="utf-8")
+            print(pack.pack(a.tickers, a.xlsx, _prices(a.prices), a.as_of, a.years))
+            return 0
         if a.cmd in ("margins", "ev", "ratios"):
             import analysis
             if a.cmd == "ratios":
@@ -71,14 +109,9 @@ def main() -> int:
             elif a.cmd == "margins":
                 out, data = analysis.ebitda_margin_bridge(a.tickers, not a.no_mdna)
             else:
-                prices = {}
-                for part in filter(None, a.prices.split(",")):
-                    t, _, v = part.partition("=")
-                    now_, _, then_ = v.partition(":")
-                    prices[t.strip().upper()] = [float(now_), float(then_)]
-                out, data = analysis.ev_bridge(a.tickers, prices, a.as_of)
+                out, data = analysis.ev_bridge(a.tickers, _prices(a.prices), a.as_of)
             if a.xlsx:
-                analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios"}[a.cmd]: data})
+                analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios"}[a.cmd]: data}, out)
                 out += f"\n\nSpreadsheet written: {a.xlsx}"
             sys.stdout.reconfigure(encoding="utf-8")
             print(out)
@@ -106,11 +139,21 @@ def main() -> int:
         print(f"Not found: {e}")
         return 2
     except Exception as e:
-        msg = str(e)
-        if "403" in msg or "ConnectError" in type(e).__name__ or "Forbidden" in msg or "resolve" in msg.lower():
-            print("Could not reach sec.gov from this sandbox. A Claude.ai Owner must allow these domains under "
-                  "Organization settings > Capabilities > network egress: www.sec.gov, data.sec.gov, efts.sec.gov. "
-                  f"(Error: {type(e).__name__}: {msg[:300]})")
+        msg, kind = str(e), type(e).__name__
+        if "429" in msg or "Too Many" in msg or "rate" in msg.lower() and "limit" in msg.lower():
+            print("The SEC is limiting requests from this address (HTTP 429). Sandboxes share addresses: wait a minute "
+                  f"and run the command again, for fewer companies at a time if it repeats. (Error: {kind}: {msg[:200]})")
+        elif "403" in msg or "Forbidden" in msg:
+            # Two causes look alike: the sandbox's egress policy refusing the domain, or the SEC refusing this
+            # address or contact line (it answers 403, not 429, to a blocked user agent or an address it throttled).
+            print("sec.gov refused the request (HTTP 403). Either (1) the sandbox may not reach it: a Claude.ai Owner must "
+                  "allow www.sec.gov, data.sec.gov and efts.sec.gov under Organization settings > Capabilities > network "
+                  "egress; or (2) the SEC is throttling this address: wait ten minutes and retry. If a search command works "
+                  f"and others fail, it is (2). (Error: {kind}: {msg[:200]})")
+        elif "ConnectError" in kind or "resolve" in msg.lower() or "Proxy" in kind or "CERTIFICATE" in msg.upper():
+            print("Could not reach sec.gov from this sandbox. A Claude.ai Owner must allow www.sec.gov, data.sec.gov and "
+                  "efts.sec.gov under Organization settings > Capabilities > network egress. "
+                  f"(Error: {kind}: {msg[:300]})")
         else:
             print(f"Error: {type(e).__name__}: {msg[:500]}")
         return 1

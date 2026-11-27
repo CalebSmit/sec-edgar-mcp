@@ -14,6 +14,10 @@ sec.gov link. Use it to trace any figure to the filing.
 
 | Tool | What it returns |
 |---|---|
+| `find_comparable_companies(sic or like, min_revenue_m, max_revenue_m)` | Candidate guideline companies: every listed filer under one or more SIC codes (or the subject's), largest first, with fiscal-year revenue and operating margin from XBRL frames. Five requests, whatever the industry's size. |
+| `get_ratios(tickers, years=3)` | LTM and fiscal years of margins, leverage (debt and net debt / EBITDA), EBIT / interest, ROIC, ROE, tax rate, DSO / DIO / DPO, CapEx, SBC, shareholder returns and revenue CAGR, from the same filed statements as the margin bridge. Formulas print with the table. |
+| `get_ownership(ticker)` | Insider open-market buys and sells from Form 4s over a year, by insider, with the 10b5-1 flag (grants and exercises counted apart), and each 5% holder's latest Schedule 13D or 13G. |
+| `compare_filing_sections(ticker, section="1A")` | What changed in risk factors (or MD&A, business, legal) since last year's filing: new, rewritten (with the old wording) and removed paragraphs. |
 | `explain_ebitda_margin_change(tickers)` | For a whole comp set: LTM EBITDA margin now vs a year earlier, a basis-point bridge whose parts add up (gross margin, SG&A, R&D, other operating items, D&A), the lines inside "other operating items" (impairments, restructuring, gains), 8-K events of the last 13 months (acquisitions, impairments, restatement warnings), and management's own MD&A explanation from the 10-Q and the 10-K. |
 | `explain_ev_change(tickers, prices)` | For a comp set: EV a year ago vs now, split into share price, share count, debt, cash and NCI/preferred (adding up to the change), and into EBITDA growth vs change in the EV/EBITDA multiple. Pass prices from your market data; without them it tries Yahoo Finance's unofficial endpoint and says so. |
 | `search_company(query)` | A company by name, ticker or CIK: SIC code and industry, fiscal year-end, filer category, and the latest three 10-K, 10-Q and 8-K filings with links. |
@@ -79,6 +83,25 @@ Example prompts in Claude.ai:
   so is a D&A taken from a company-specific line.
 - **Nothing is normalized.** Add-backs and adjustments are the analyst's
   call. The keyword search finds the disclosures to base them on.
+- **Foreign filers** (20-F, 40-F) are read like 10-K filers: their IFRS
+  statements, in the reporting currency, which every table names. They file
+  no 10-Q, so their latest period is the fiscal year. EV needs their price
+  per ordinary share in that currency, not the US ADR quote, and refuses to
+  guess one.
+- **Banks and insurers** get no EBITDA bridge or EV (EBITDA means nothing
+  when interest is the cost of the product); the output says what to use
+  instead.
+- **Ratios** come from the filed statements too. A first version read the
+  pooled company facts, and Caterpillar came out with 135,087 days of
+  inventory.
+- **Checked by an evaluation set:** `eval/questions.py` holds 52 analyst
+  questions across industries whose filings differ (machinery, software,
+  retail with 52/53-week years, banks, insurers, REITs, a spin-off, a recent
+  IPO, 20-F and 40-F filers); `python eval/run.py` runs them and writes
+  `eval/report.md`. `eval/crosscheck.py` rebuilds LTM revenue, operating
+  income and D&A from company facts and flags any difference over 0.5%.
+  `eval/sandbox_test.sh` runs the Skill in a clean container whose only way
+  out is a TLS-intercepting proxy.
 
 ## No server at all: install it as a Claude.ai Skill
 
@@ -225,6 +248,8 @@ python -m unittest discover tests            # offline tests
 | `SEC_RATE_LIMIT_PER_SEC` | optional | Defaults to 8. The SEC's limit is 10. |
 | `EDGAR_LOCAL_DATA_DIR` | optional | The HTTP cache folder. Defaults to `/data/edgar` in Docker. |
 | `PARSED_FILING_CACHE` | optional | How many parsed filings to keep in memory (default 4). Each can take 50 to 100 MB. |
+| `SEC_CACHE_DIR` | optional | Where extracted statements are kept (small pickles, one per filing). |
+| `HTTPS_PROXY` / `https_proxy`, `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` | optional | Behind a proxy. edgartools reads only the upper-case proxy variable and `SSL_CERT_FILE`, so the lower-case and `REQUESTS_CA_BUNDLE` forms are copied over at start-up. |
 
 Without `MCP_API_KEY` or `MCP_PATH_SECRET`, the HTTP server refuses to
 start, unless `ALLOW_NO_AUTH=true`.
@@ -236,7 +261,14 @@ start, unless `ALLOW_NO_AUTH=true`.
   one on EDGAR.
 - A filed document never changes. Once downloaded it is cached, and once
   parsed it is kept in memory, keyed by accession number. A second question
-  about the same filing takes a fraction of a second.
+  about the same filing takes a fraction of a second. The statements taken
+  from a filing are also kept on disk (`SEC_CACHE_DIR`, default inside
+  `EDGAR_LOCAL_DATA_DIR`), so margins, EV and ratios on one comp set parse
+  each filing once.
+- A filing's period is read from the company's filing list. edgartools'
+  `period_of_report` downloads the whole submission to find it, and reading
+  it for every candidate filing made a cold six-company run take over ten
+  minutes; it takes about 75 seconds now.
 
 ## What leaves the server
 

@@ -82,7 +82,8 @@ def income_lines(df, col) -> dict:
             "gross_profit": _concept(df, col, "GrossProfit"),
             "sga": cost(_std(df, col, "SellingGeneralAndAdminExpenses")),
             "rnd": cost(_std(df, col, "ResearchAndDevelopmentExpenses")),
-            "op_income": _concept(df, col, "OperatingIncomeLoss"),
+            # IFRS names it ProfitLossFromOperatingActivities; its standard concept is the same as US GAAP's.
+            "op_income": _concept(df, col, "OperatingIncomeLoss", "ProfitLossFromOperatingActivities"),
             "pretax": _std(df, col, "PretaxIncomeLoss"),
             "interest": cost(_std(df, col, "InterestExpense", biggest=False))}
 
@@ -396,13 +397,26 @@ def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
     text = tools._cached("mdna:" + f.accession_no, lambda: _mdna(f))
     scored, seen = [], []
     n = 0
+    heading = ""
     for para in re.split(r"\n\s*\n", text):
         para = " ".join(para.split())
         if len(para) < 80:        # headings, page numbers, table fragments
+            # A short line without a full stop is a heading: often the segment the next paragraphs are about
+            # ("Production & Precision Agriculture"). Deere's "Operating profit decreased..." meant nothing
+            # without it.
+            if 3 <= len(para) <= 70 and not para.endswith(".") and re.search(r"[A-Za-z]{3}", para) \
+                    and not re.search(r"(?i)months ended|in millions|^\(?\$|^page|^table of contents", para):
+                heading = para.strip(" :")
             continue
         for s in re.split(r"(?<=[.!?])\s+(?=[A-Z(])", para):
             n += 1
             if len(s) < 60 or not DIRECTION.search(s):
+                continue
+            # table headers and rows that came through as text ("Three Months Ended ... % Change ──────")
+            if re.search(r"[─-╿]{3}", s) or sum(ch.isdigit() for ch in s) > 0.15 * len(s):
+                continue
+            # the safe-harbor list of everything that could ever matter is not an explanation
+            if re.search(r"(?i)forward-looking|safe harbor|cautionary", heading + " " + s):
                 continue
             hits = len(DRIVER.findall(s))
             if not hits:
@@ -413,7 +427,10 @@ def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
                 continue
             seen.append(words)
             score = hits + (2 if re.search(r"margin", s, re.I) else 0) + (1 if re.search(r"\d", s) else 0)
-            scored.append((score, n, s if len(s) <= max_len else s[:max_len] + " [...]"))
+            body = s if len(s) <= max_len else s[:max_len] + " [...]"
+            if heading and heading.lower() not in s.lower():
+                body = f"**{heading}:** {body}"
+            scored.append((score, n, body))
     best = sorted(scored, key=lambda x: (-x[0], x[1]))[:limit]
     return [s for _, _, s in sorted(best, key=lambda x: x[1])]
 
@@ -452,7 +469,7 @@ def range_rows(df) -> list:
     """(concept, label) for the lines between gross profit (or cost of revenue) and operating income."""
     rows = [(r["concept"], str(r.get("label")), r.get("standard_concept")) for _, r in df.iterrows()]
     idx = [i for i, (cpt, _, std) in enumerate(rows) if std in ("CostOfGoodsAndServicesSold", "GrossProfit") or str(cpt).endswith("_GrossProfit")]
-    end = next((i for i, (cpt, _, _) in enumerate(rows) if str(cpt).endswith("_OperatingIncomeLoss")), None)
+    end = next((i for i, (cpt, _, _) in enumerate(rows) if str(cpt).endswith(("_OperatingIncomeLoss", "_ProfitLossFromOperatingActivities"))), None)
     if not idx or end is None:
         return []
     return [(cpt, lab) for cpt, lab, std in rows[max(idx) + 1:end]
@@ -747,9 +764,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
     return "\n".join(out), data
 
 
-def to_xlsx(path: str, sheets: dict[str, list[dict]]) -> str:
-    import pandas as pd
-    with pd.ExcelWriter(path) as xw:
-        for name, rows in sheets.items():
-            pd.DataFrame(rows).to_excel(xw, sheet_name=name[:31], index=False)
-    return path
+def to_xlsx(path: str, sheets: dict[str, list[dict]], md: str = "") -> str:
+    """A formatted workbook (millions, percentages, multiples, frozen headers) with a Sources sheet."""
+    import workbook
+    return workbook.write(path, sheets, workbook.sources_from_md(md) if md else None)

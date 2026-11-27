@@ -96,3 +96,15 @@ and a test.
 ## Log
 
 - 13:50 Plan written.
+- 14:20 Baseline: 33 of 43 pass, with loose checks. Every margin set of three or more companies timed out at 600 s;
+  20-F and 40-F filers failed everywhere; Deere's MD&A came back as a one-line cross-reference.
+- 14:32 Cause of the slowness found: `Filing.period_of_report` downloads the whole submission. Cold six-company
+  margins: over 10 minutes (318 MB) to 75 s (21 MB). Committed with foreign filers, banks, screen, ratios,
+  owners, changes (9fd08f4).
+- 14:45 Second eval: 49 of 52 with stricter checks (the three were fixed after it ran). Cross-check: revenue and
+  operating income match companyfacts exactly for all 18 companies, both periods; D&A differences are
+  companyfacts' own mis-tags (Salesforce: the statement says 3,631, companyfacts 1,491).
+- 14:50 Added: pack (one workbook), formatted Excel with a Sources sheet, saved comp-set files, MD&A quotes
+  with their segment heading, Deere's MD&A found through its caption. Next: container test, `multiples`
+  (EV/revenue, EV/EBITDA, P/E, P/B with medians and quartiles: the GPC table itself), edge cases
+  (share classes, recent IPOs, fiscal-year changes), a fresh-eyes analyst review.

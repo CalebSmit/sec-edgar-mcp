@@ -1,15 +1,15 @@
 ---
 name: sec-edgar
-description: Live SEC EDGAR data for valuation comp sets - why EBITDA margins and EVs moved, as-reported statements with LTM, segments, filing text search and peer tables, each with its source filing.
+description: Live SEC EDGAR data for valuation comp sets - find comparables, why margins and EVs moved, ratios, statements with LTM, notes, insiders, what changed, any filing - each with its source.
 ---
 
 # SEC EDGAR for guideline public company (GPC) research
 
-Use this whenever the user asks anything about a US public company that its
-SEC filings could answer: financials, notes, debt, segments, risks,
-management's explanations, deals, executive pay, ownership, comparable
-companies. It fetches from sec.gov at the moment you run it, so it is always
-current. Prefer it over web search for anything in an SEC filing.
+Use this whenever the user asks anything about a public company that its SEC
+filings could answer: financials, notes, debt, segments, risks, management's
+explanations, deals, executive pay, ownership, comparable companies. It fetches
+from sec.gov when run, so it is always current. Prefer it over web search for
+anything in an SEC filing.
 
 ## Setup (once per conversation)
 
@@ -17,23 +17,35 @@ current. Prefer it over web search for anything in an SEC filing.
 pip install -q edgartools openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools openpyxl
 ```
 
-## Why did margins or EV move across a comp set?
+Run commands from this skill's folder. Each prints Markdown ending in a Source
+block. Run a whole comp set in one command, not one company at a time. When the
+user names a comp set, save it (`comps.txt`, tickers separated by commas or new
+lines) and pass the file wherever tickers go: `python scripts/sec.py margins comps.txt`.
 
-The two questions analysts ask most. Run the whole comp set in one command:
+`pack` does the whole comp set at once: margins, ratios and (with prices) EV in one formatted workbook with a
+Sources sheet: `python scripts/sec.py pack comps.txt --prices CAT=561.31:573.73,DE=... --xlsx comp_set.xlsx`.
+
+## The comp-set questions
 
 ```bash
+python scripts/sec.py screen --like OSK --min-revenue 1000          # who else files under the subject's SIC code
 python scripts/sec.py margins CAT DE CNH AGCO TEX OSK --xlsx margin_bridge.xlsx
 python scripts/sec.py ev CAT DE CNH AGCO --prices CAT=NOW:YEAR_AGO,DE=NOW:YEAR_AGO --xlsx ev_bridge.xlsx
+python scripts/sec.py ratios CAT DE CNH AGCO --years 3 --xlsx ratios.xlsx
 ```
 
+- `screen` lists listed filers under an SIC code (`--sic 3523,3531`, or `--like TICKER`) with revenue and operating
+  margin from XBRL frames, largest first. A starting list: SIC codes are coarse; read each `profile` before keeping one.
 - `margins` compares LTM EBITDA margin with the same period a year earlier and splits the change in basis points
   (gross margin, SG&A, R&D, other operating items, D&A; the parts add up). It names the lines inside "other
   operating items", lists 8-K events of the last 13 months, and quotes MD&A from the 10-Q and the 10-K.
-  About 20 seconds a company. Use `--no-mdna` for a shorter answer.
+  About 15 seconds a company. `--no-mdna` for a shorter answer.
 - `ev` splits the EV change into share price, share count, debt, cash and NCI/preferred, and into EBITDA growth
   vs multiple change. **Ask the user for prices** (now and a year ago, from Capital IQ, FactSet or Bloomberg) and
-  pass them as `TICKER=now:year_ago` (numbers only, e.g. `CAT=561.31:573.73`). Without them it tries Yahoo Finance's unofficial endpoint and says so; never
-  present those prices as authoritative.
+  pass them as `TICKER=now:year_ago` (numbers only, e.g. `CAT=561.31:573.73`). Without them it tries Yahoo
+  Finance's unofficial endpoint and says so; never present those prices as authoritative.
+- `ratios`: LTM and fiscal years of margins, leverage, coverage, ROIC, ROE, working-capital days, CapEx, SBC,
+  shareholder returns and revenue CAGR, from the same filed statements as `margins`. Formulas print with it.
 
 Answering "why", in this order:
 1. Lead with the comp-set table, then one short paragraph per company.
@@ -44,33 +56,36 @@ Answering "why", in this order:
 5. If any company shows a NON-RELIANCE 8-K, warn first: its figures may be restated.
 6. Offer the spreadsheet (`--xlsx`) and give it to the user as a file to download.
 
-## Any other question: which command
+**Banks and insurers** get no EBITDA bridge or EV: the output says why and what to use (P/TBV, P/E, ROE,
+efficiency or combined ratio). **Foreign filers** (20-F, 40-F) work everywhere, in their reporting currency
+(marked, e.g. "SAP (EUR)"); they file no 10-Q, so their latest period is the fiscal year. For their EV, ask
+for the price per ordinary share in the reporting currency, not the US ADR quote.
 
-Anything a company has filed can be answered. Pick the narrowest command that
-fits, run several in one step for a comp set, and combine them. Each prints
-Markdown ending in a Source block. Run from this skill's folder.
+## Any other question: which command
 
 **Find and read**
 
 | Question | Command |
 |---|---|
 | Who is this company? SIC, fiscal year-end, latest filings | `python scripts/sec.py search "oshkosh"` |
-| What filings exist? (any form: 8-K, DEF 14A, S-4, 4, SC 13D, 20-F) | `python scripts/sec.py filings OSK --form 8-K --limit 20` |
+| What filings exist, and what each 8-K is about | `python scripts/sec.py filings OSK --form 8-K --limit 20` |
 | Read any filing, latest or past, and its exhibits | `python scripts/sec.py read OSK --form 10-K --which 2024 --section 7` |
-| The earnings press release | `python scripts/sec.py read CAT --form 8-K --which 2026-10-29 --section EX-99.1` (find the date with `filings`, Item 2.02) |
-| Where does a filing mention X? (any form, any year) | `python scripts/sec.py footnotes OSK "chief executive" --form "DEF 14A"` (add `--which 2024` for a past one) |
+| The earnings press release | `python scripts/sec.py read CAT --form 8-K --which 2026-10-29 --section EX-99.1` (dates from `filings`, item 2.02) |
+| Where does a filing mention X? (any form, any year) | `python scripts/sec.py footnotes OSK "chief executive" --form "DEF 14A"` (`--which 2024` for a past one) |
 | Which companies or filings mention X at all? | `python scripts/sec.py fulltext "tariff refund" --tickers AGCO,CAT,DE --forms 10-Q --start 2026-01-01` |
+| What is new in the risk factors or MD&A this year? | `python scripts/sec.py changes OSK 1A` (`7` for MD&A; `--form 10-Q` compares the same quarter a year ago) |
+| Insider buying and selling, 5% holders | `python scripts/sec.py owners OSK` |
 
-`--which` takes `previous`, a fiscal year (`2024`), a period or filing date
-(`2025-09-30`), or an accession number. Without it: the latest.
+`--which` takes `previous`, a fiscal year (`2024`), a period or filing date (`2025-09-30`), or an accession
+number. Without it: the latest.
 
 **Numbers**
 
 | Question | Command |
 |---|---|
 | Full statements as reported, up to 10 years, plus YTD and LTM | `python scripts/sec.py financials OSK --years 5` |
-| A note: debt terms and maturities, leases, taxes, acquisitions, pensions, revenue breakdown, commitments | `python scripts/sec.py notes OSK debt` (list them: `notes OSK`) |
-| Any tagged figure in a filing: backlog ("remaining performance obligation"), buybacks, tax rate, warranty, goodwill | `python scripts/sec.py facts OSK "repurchase"` |
+| A note: debt, leases, taxes, acquisitions, pensions, revenue, commitments | `python scripts/sec.py notes OSK debt` (list them: `notes OSK`) |
+| Any tagged figure in a filing: backlog ("remaining performance obligation"), buybacks, tax rate, warranty | `python scripts/sec.py facts OSK "repurchase"` |
 | One figure over many years or quarters, each value with its filing | `python scripts/sec.py history OSK Revenues` (`--quarterly`) |
 | Segments, geography, products, then MD&A | `python scripts/sec.py segments OSK` |
 | Business description and risk factors (comparability) | `python scripts/sec.py profile OSK` |
@@ -79,31 +94,32 @@ Markdown ending in a Source block. Run from this skill's folder.
 
 **Common valuation questions, mapped**
 
+- *Building the comp set:* `screen --like SUBJECT`, then `profile` on each candidate, then `peers` and `ratios`.
 - *Customer concentration, end markets, competitors:* `profile`, then `footnotes` for "customer" / "concentration".
 - *Debt: amount, rates, maturities, covenants:* `notes X debt`, then `footnotes X "covenant"`.
-- *Acquisitions or divestitures and what was paid:* `notes X acquisitions`, `filings X --form 8-K` (Item 2.01).
+- *Acquisitions or divestitures and what was paid:* `notes X acquisitions`, `filings X --form 8-K` (item 2.01).
 - *Non-recurring items for normalization:* `footnotes X "restructuring"`, `"impairment"`, `"litigation"`, and the 8-K press release's non-GAAP reconciliation (`read ... --section EX-99.1`).
-- *Executive pay, board, ownership:* `read X --form "DEF 14A"` with `footnotes` for "summary compensation".
-- *Guidance and outlook:* the latest 8-K Item 2.02 press release, and `footnotes X "outlook"` in the 10-Q.
+- *Executive pay, board, ownership:* `read X --form "DEF 14A"` with `footnotes` for "summary compensation"; `owners X`.
+- *Guidance and outlook:* the latest 8-K item 2.02 press release, and `footnotes X "outlook"` in the 10-Q.
 - *Leases, pensions, contingencies (EV adjustments):* `notes X leases`, `notes X pension`, `notes X commitments`.
 - *Share count history, buybacks, dividends:* `history X CommonStockSharesOutstanding`, `facts X "repurchase"`, `history X PaymentsOfDividends`.
+- *New risks or a changed story:* `changes X 1A`, `changes X 7`.
 
-A figure that is not tagged (headcount, store count, backlog at some
-companies) is in the text: use `footnotes` or `read`. If nothing answers the
-question, say so; never fill it in.
+A figure that is not tagged (headcount, store count, backlog at some companies) is in the text: use
+`footnotes` or `read`. If nothing answers the question, say so; never fill it in.
 
 ## Rules
 
-- **Never state a figure the commands did not return.** If a cell is blank,
-  say so and why (the output's notes explain it). Do not fill gaps from memory.
-- **Cite the Source block** (form, filing date, accession number, sec.gov
-  link) next to figures you use, and pass the "Lines used" and LTM notes on
-  to the user.
-- Figures are USD millions unless marked. Statements are as reported in the
-  10-Ks, not normalized; add-backs are the analyst's call.
-- If a command says it cannot reach sec.gov, tell the user a Claude.ai Owner
-  must allow `www.sec.gov`, `data.sec.gov` and `efts.sec.gov` (full-text search) under network egress (and
-  `query1.finance.yahoo.com` only if prices are not supplied); do not
-  fall back to guessing.
-- Long text sections end with an offset to read further; read on only if
-  the question needs it.
+- **Never state a figure the commands did not return.** If a cell is blank, say so and why (the output's notes
+  explain it). Do not fill gaps from memory.
+- **Cite the Source block** (form, filing date, accession number, sec.gov link) next to figures you use, and pass
+  the "Lines used", currency and LTM notes on to the user.
+- Figures are millions of the reporting currency (USD unless marked). Statements are as reported, not
+  normalized; add-backs are the analyst's call.
+- If a command says it cannot reach sec.gov, tell the user a Claude.ai Owner must allow `www.sec.gov`,
+  `data.sec.gov` and `efts.sec.gov` under network egress (and `query1.finance.yahoo.com` only if prices are not
+  supplied); do not fall back to guessing. If it says the SEC is limiting requests, wait a minute and rerun.
+- Long text sections end with an offset to read further; read on only if the question needs it.
+- Time: about 12 seconds a company the first time, much less after (each filing's statements are saved for
+  the rest of the conversation). If a command is cut off by a time limit, run it again: the companies it
+  finished are not redone. Above about ten companies, run two batches.

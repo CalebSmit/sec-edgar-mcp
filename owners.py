@@ -74,13 +74,18 @@ def holders(c, years: int = 3) -> tuple[list, list]:
     fl = c.get_filings(form=forms)
     latest = {}
     if fl is not None and len(fl):
-        for f in fl.head(80):
-            if str(f.filing_date) < since:
-                break
+        recent = [f for f in fl.head(80) if str(f.filing_date) >= since]
+
+        def load(f):
             try:
                 o = f.obj()
-                who = [getattr(p, "name", str(p)) for p in (o.reporting_persons or [])]
+                return f, o, [getattr(p, "name", str(p)) for p in (o.reporting_persons or [])]
             except Exception:
+                return f, None, None
+        with cf.ThreadPoolExecutor(max_workers=6) as ex:
+            loaded = list(ex.map(load, recent))      # order kept: newest first
+        for f, o, who in loaded:
+            if o is None:
                 continue
             key = who[0] if who else f.accession_no
             if key not in latest:            # newest first: the first seen is the holder's latest

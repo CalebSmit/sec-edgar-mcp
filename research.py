@@ -129,10 +129,27 @@ def get_notes(ticker: str, note: str | None = None, form: str = "10-K", which: s
         scored = [(sum(w in n.title.lower() for w in words), -len(n.title), n) for n in notes]
         scored = [x for x in scored if x[0] > 0]
         pick = max(scored, key=lambda x: (x[0], x[1]))[2] if scored else None
+    lead = ""
+    if pick is None:
+        # No note is titled that way (Prologis' leases sit inside "Real Estate"): the note that mentions it most.
+        pat = re.compile(re.escape(key.rstrip("s")), re.I)
+        counts = []
+        for n in notes:
+            try:
+                counts.append((len(pat.findall(n.to_markdown() or "")), n))
+            except Exception:
+                continue
+        counts = [x for x in counts if x[0] > 0]
+        if counts:
+            best = max(counts, key=lambda x: x[0])
+            pick = best[1]
+            others = ", ".join(f"{n.number} {n.title} ({k})" for k, n in sorted(counts, key=lambda x: -x[0])[1:4])
+            lead = (f'_No note is titled "{note}". Note {pick.number} ({pick.title}) mentions it most ({best[0]} times)'
+                    + (f"; also: {others}" if others else "") + "._\n\n")
     if pick is None:
         raise UserError(f'No note matching "{note}". Notes: ' + "; ".join(f"{n.number} {n.title}" for n in notes))
     part, nt = window(pick.to_markdown(), offset, max_chars)
-    return f"## {c.name}: {f.form} filed {f.filing_date}\n\n{part}\n\n{nt}" + source(c, f)
+    return f"## {c.name}: {f.form} filed {f.filing_date}\n\n{lead}{part}\n\n{nt}" + source(c, f)
 
 
 # ---------- tagged figures in one filing ----------
