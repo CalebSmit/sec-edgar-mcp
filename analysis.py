@@ -421,7 +421,8 @@ def financial_kind(c) -> str:
         return ""
     if 6000 <= sic <= 6299:
         return "bank"
-    if 6311 <= sic <= 6411:
+    # 6324 is managed care (UnitedHealth, Elevance, Cigna): priced on EBITDA and earnings like an operating company
+    if 6311 <= sic <= 6411 and sic != 6324:
         return "insurer"
     return ""
 
@@ -448,7 +449,21 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
     prior = min((f for f in fl[1:] if tools.period(f)), key=lambda f: abs((datetime.fromisoformat(str(tools.period(f))[:10]) - target).days),
                 default=None)
     if prior is None or abs((datetime.fromisoformat(str(tools.period(prior))[:10]) - target).days) > 25:
-        raise UserError(f"{c.name}: no filing for the period a year before {end.date()}.")
+        # No filing for the same period a year earlier: the fiscal calendar changed (FedEx's quarter now ends
+        # 30 September; a year earlier it ended 31 August), or the company is new. An LTM built from year-to-date
+        # columns of different lengths would be wrong, so the last two fiscal years are compared instead.
+        annual = [f for f in fl if f.form.startswith(tools.ANNUAL)]
+        if len(annual) >= 2:
+            a0, a1 = annual[0], annual[1]
+            gap = (datetime.fromisoformat(tools.period(a0)) - datetime.fromisoformat(tools.period(a1))).days
+            if 340 <= gap <= 390:
+                now, prev = snapshot(c, a0, fl), snapshot(c, a1, fl)
+                near = f" (the nearest is {tools.period(prior)})" if prior is not None else ""
+                now["notes"].append(f"no filing for the period a year before {end.date()}{near}, as after a fiscal calendar "
+                                    "change: the last two fiscal years are compared instead of LTM")
+                return c, now, prev
+        raise UserError(f"{c.name}: no filing for the period a year before {end.date()}, and no two consecutive fiscal years "
+                        "to compare (a recent listing or a changed fiscal calendar).")
     return c, snapshot(c, latest, fl), snapshot(c, prior, fl)
 
 
