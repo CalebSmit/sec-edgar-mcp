@@ -43,7 +43,7 @@ def flow_lines(inc, cf, icol, ccol) -> dict:
     L = analysis.income_lines(inc, icol)
     cost = lambda v: abs(v) if is_num(v) else None
     L["tax"] = _std(inc, icol, "IncomeTaxes")
-    L["net_income"] = _std(inc, icol, "NetIncomeToCommonShareholders", "NetIncome", "ProfitLoss", biggest=False)
+    L["net_income"] = analysis.net_income(inc, icol)
     if cf is not None and ccol is not None:
         L["da"] = analysis.da_line(cf, ccol)[0]
         L["cfo"] = _std(cf, ccol, "NetCashFromOperatingActivities")
@@ -162,6 +162,16 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         cols.append((f"FY {e}", compute(flows[e], b)))
         if not is_num(flows[e].get("op_income")) and is_num(flows[e].get("pretax")):
             notes.add("EBIT = pretax income + interest expense (no operating income line)")
+        # every blank gets a reason (Salesforce's coverage and Intuit's ROIC were blank without one)
+        if not is_num(flows[e].get("interest")):
+            notes.add("EBIT / interest is blank: the income statement has no interest expense line (it may be netted in "
+                      "other income; see notes X debt)")
+        if is_num(b.get("debt")) and is_num(b.get("equity")) and b["debt"] + b["equity"] - (b.get("cash") or 0) <= 0:
+            notes.add("ROIC is blank where cash exceeds debt + equity (invested capital zero or negative)")
+        if not is_num(b.get("debt")):
+            notes.add("no debt line was found on the balance sheet: debt ratios are blank (the company may have none)")
+        if not is_num(flows[e].get("cogs")) and not is_num(flows[e].get("gross_profit")):
+            notes.add("no cost of revenue line: gross margin, DIO and DPO are blank")
     # LTM from the latest 10-Q after the latest 10-K
     q = next((f for f in fl if f.form.startswith("10-Q") and str(f.filing_date) > str(tenks[0].filing_date)), None)
     if q is not None:
@@ -194,7 +204,9 @@ FORMULAS = ("EBITDA = EBIT (operating income as reported) + D&A from the cash fl
             "operations - CapEx. Debt = short-term debt + current portion + long-term debt from the balance sheet (no leases). "
             "ROIC = EBIT x (1 - effective tax rate, kept within 0-50%) / (debt + equity - cash), on period-end balances. "
             "ROE = net income / period-end equity. DSO = receivables / revenue x 365; DIO and DPO use cost of revenue "
-            "(period-end balances; LTM uses the latest quarter end). Net buybacks are repurchases net of issuance. A company with a "
+            "(period-end balances; LTM uses the latest quarter end, so a seasonal business's days can differ widely between a "
+            "fiscal year-end and a quarter-end; DPO on cost of revenue runs high where that cost is mostly people, as in "
+            "software). Net buybacks are repurchases net of issuance. A company with a "
             "finance arm (Deere, Caterpillar) carries its debt and, where EBIT is built from pretax income, its interest: "
             "leverage and coverage then mix the industrial and the lending business.")
 

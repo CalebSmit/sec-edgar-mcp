@@ -76,6 +76,12 @@ def orientation(df, col) -> float:
 
 
 def income_lines(df, col) -> dict:
+    L = _income_lines(df, col)
+    _pretax_fallback(L, df, col)
+    return L
+
+
+def _income_lines(df, col) -> dict:
     cost = lambda v: abs(v) if is_num(v) else None
     return {"revenue": _std(df, col, "Revenue"),
             "cogs": cost(_std(df, col, "CostOfGoodsAndServicesSold")),
@@ -86,8 +92,26 @@ def income_lines(df, col) -> dict:
             "op_income": _concept(df, col, "OperatingIncomeLoss", "ProfitLossFromOperatingActivities"),
             "pretax": _std(df, col, "PretaxIncomeLoss"),
             "interest": cost(_std(df, col, "InterestExpense", biggest=False)),
-            "net_income": next((v for v in (_std(df, col, k, biggest=False) for k in
-                                            ("NetIncomeToCommonShareholders", "NetIncome", "ProfitLoss")) if is_num(v)), None)}
+            "net_income": net_income(df, col)}
+
+
+def net_income(df, col):
+    """Net income to the parent's shareholders. The exact concept first: Intuit's pretax line is tagged
+    IncomeLossAttributableToParent, which maps to the same standard concept as net income, and taking the
+    first such row put its net income at 6,017 instead of 4,566."""
+    v = _concept(df, col, "NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLossAttributableToOwnersOfParent")
+    if is_num(v):
+        return v
+    return next((v for v in (_std(df, col, k, biggest=False) for k in
+                             ("NetIncomeToCommonShareholders", "NetIncome", "ProfitLoss")) if is_num(v)), None)
+
+
+def _pretax_fallback(L: dict, df, col) -> None:
+    """No pretax line under its standard concept (Intuit): net income + income tax expense."""
+    if not is_num(L.get("pretax")):
+        tax = _std(df, col, "IncomeTaxes")
+        if is_num(L.get("net_income")) and is_num(tax):
+            L["pretax"] = L["net_income"] + abs(tax)
 
 
 def da_line(df, col) -> tuple[float | None, str]:
