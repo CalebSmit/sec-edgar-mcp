@@ -177,7 +177,7 @@ def company_ratios(ticker: str, years: int = 3) -> dict:
         cagr = (fy_rev[0] / fy_rev[-1]) ** (1 / (len(fy_rev) - 1)) - 1
     kind = analysis.financial_kind(c)
     if kind:
-        notes.add(f"a {kind}: EBITDA, leverage and coverage ratios are not meaningful; " + analysis.FIN_ADVICE[kind])
+        notes.add(f"{analysis.an(kind)}: EBITDA, leverage and coverage ratios are not meaningful; " + analysis.FIN_ADVICE[kind])
     cur = analysis.statements(tenks[0]).get("currency", "USD")
     if cur != "USD":
         notes.add(f"amounts in {cur} millions")

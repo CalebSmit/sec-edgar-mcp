@@ -32,6 +32,7 @@ python scripts/sec.py screen --like OSK --min-revenue 1000          # who else f
 python scripts/sec.py margins CAT DE CNH AGCO TEX OSK --xlsx margin_bridge.xlsx
 python scripts/sec.py ev CAT DE CNH AGCO --prices CAT=NOW:YEAR_AGO,DE=NOW:YEAR_AGO --xlsx ev_bridge.xlsx
 python scripts/sec.py ratios CAT DE CNH AGCO --years 3 --xlsx ratios.xlsx
+python scripts/sec.py multiples CAT DE CNH AGCO --prices CAT=561.31,DE=471.20,CNH=11.20,AGCO=104.50 --xlsx multiples.xlsx
 ```
 
 - `screen` lists listed filers under an SIC code (`--sic 3523,3531`, or `--like TICKER`) with revenue and operating
@@ -44,6 +45,9 @@ python scripts/sec.py ratios CAT DE CNH AGCO --years 3 --xlsx ratios.xlsx
   vs multiple change. **Ask the user for prices** (now and a year ago, from Capital IQ, FactSet or Bloomberg) and
   pass them as `TICKER=now:year_ago` (numbers only, e.g. `CAT=561.31:573.73`). Without them it tries Yahoo
   Finance's unofficial endpoint and says so; never present those prices as authoritative.
+- `multiples`: the GPC table. Market cap, EV, EV / revenue, EV / EBITDA, EV / EBIT, P / E, P / B on LTM figures,
+  with high, quartiles, median, mean and low. Same price rule as `ev` (one price each: `TICKER=price`). Pass on
+  every note: share classes, a missing debt line, EBIT built from pretax income.
 - `ratios`: LTM and fiscal years of margins, leverage, coverage, ROIC, ROE, working-capital days, CapEx, SBC,
   shareholder returns and revenue CAGR, from the same filed statements as `margins`. Formulas print with it.
 
@@ -116,6 +120,8 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
   the "Lines used", currency and LTM notes on to the user.
 - Figures are millions of the reporting currency (USD unless marked). Statements are as reported, not
   normalized; add-backs are the analyst's call.
+- If `pip install` fails, a Claude.ai Owner must allow package managers (PyPI) under network egress; the commands
+  print "Missing package" until it succeeds.
 - If a command says it cannot reach sec.gov, tell the user a Claude.ai Owner must allow `www.sec.gov`,
   `data.sec.gov` and `efts.sec.gov` under network egress (and `query1.finance.yahoo.com` only if prices are not
   supplied); do not fall back to guessing. If it says the SEC is limiting requests, wait a minute and rerun.

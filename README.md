@@ -15,6 +15,7 @@ sec.gov link. Use it to trace any figure to the filing.
 | Tool | What it returns |
 |---|---|
 | `find_comparable_companies(sic or like, min_revenue_m, max_revenue_m)` | Candidate guideline companies: every listed filer under one or more SIC codes (or the subject's), largest first, with fiscal-year revenue and operating margin from XBRL frames. Five requests, whatever the industry's size. |
+| `get_trading_multiples(tickers, prices)` | The guideline public company table: market cap, EV, and EV / revenue, EV / EBITDA, EV / EBIT, P / E and P / B on LTM figures, with high, quartiles, median, mean and low. n/m (zero or negative denominators) is left out of the statistics; banks and insurers get P/E and P/B only; share classes are listed, and flagged when they are not one-for-one. |
 | `get_ratios(tickers, years=3)` | LTM and fiscal years of margins, leverage (debt and net debt / EBITDA), EBIT / interest, ROIC, ROE, tax rate, DSO / DIO / DPO, CapEx, SBC, shareholder returns and revenue CAGR, from the same filed statements as the margin bridge. Formulas print with the table. |
 | `get_ownership(ticker)` | Insider open-market buys and sells from Form 4s over a year, by insider, with the 10b5-1 flag (grants and exercises counted apart), and each 5% holder's latest Schedule 13D or 13G. |
 | `compare_filing_sections(ticker, section="1A")` | What changed in risk factors (or MD&A, business, legal) since last year's filing: new, rewritten (with the old wording) and removed paragraphs. |
@@ -102,6 +103,10 @@ Example prompts in Claude.ai:
   income and D&A from company facts and flags any difference over 0.5%.
   `eval/sandbox_test.sh` runs the Skill in a clean container whose only way
   out is a TLS-intercepting proxy.
+
+The Skill has one more command, `pack`, which writes the whole comp set (margin bridge, ratios, multiples-ready EV
+bridge when prices are given) into one formatted workbook with a Sources sheet. A file of tickers (`comps.txt`) can
+stand in for the ticker list in any command.
 
 ## No server at all: install it as a Claude.ai Skill
 

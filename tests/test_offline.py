@@ -187,6 +187,11 @@ class Bridge(unittest.TestCase):
         split = frame(["2026-09-30"], [("us-gaap_LongTermDebtCurrent", "Current portion", "CurrentPortionOfLongTermDebt", [100.0]),
                                        ("us-gaap_LongTermDebtNoncurrent", "Long-term debt", "LongTermDebt", [800.0])])
         self.assertEqual(analysis.balance_lines(split, "2026-09-30")["debt"], 900.0)
+        # CNH: one unmapped "Debt" line
+        cnh = frame(["2026-09-30"], [("us-gaap_DebtAndCapitalLeaseObligations", "Debt", None, [25478.0]),
+                                     ("us-gaap_OtherLiabilities", "Other liabilities", "OtherNonOperatingCurrentLiabilities", [5363.0])])
+        b = analysis.balance_lines(cnh, "2026-09-30")
+        self.assertEqual((b["debt"], b["lines"]["Debt"]), (25478.0, ["Debt"]))
 
     def test_other_items_names_a_charge_that_is_gone_and_reconciles(self):
         prev = {"between": {"x_Impairment": ("Impairment charges", 370e6), "x_Eng": ("Engineering", 460e6)},
@@ -325,6 +330,18 @@ class Workbook(unittest.TestCase):
             self.assertIn("%", row["ebitda_margin_latest"].number_format)
             self.assertIn('"x"', row["Debt / EBITDA"].number_format)
             self.assertEqual(wb["Sources"]["F2"].hyperlink.target, "https://www.sec.gov/x")
+
+
+import multiples  # noqa: E402
+
+
+class Multiples(unittest.TestCase):
+    def test_quartiles_and_articles(self):
+        v = [5.0, 8.6, 10.8, 11.2, 12.1, 17.6]
+        self.assertAlmostEqual(multiples._q(v, 0.5), 11.0)
+        self.assertAlmostEqual(multiples._q(v, 0.25), 9.15)
+        self.assertEqual(multiples._q([7.0], 0.75), 7.0)
+        self.assertEqual((analysis.an("insurer"), analysis.an("bank")), ("an insurer", "a bank"))
 
 
 import screen  # noqa: E402

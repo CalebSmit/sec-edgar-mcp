@@ -11,6 +11,7 @@
     python sec.py margins CAT DE CNH AGCO [--no-mdna] [--xlsx comps.xlsx]
     python sec.py ev CAT DE AGCO [--prices CAT=561.31:573.73,DE=...] [--as-of 2026-11-27] [--xlsx comps.xlsx]
     python sec.py ratios CAT DE AGCO [--years 3] [--xlsx ratios.xlsx]
+    python sec.py multiples CAT DE AGCO [--prices CAT=561.31,DE=471.20] [--xlsx multiples.xlsx]
     python sec.py pack CAT DE AGCO [--prices CAT=561.31:573.73,...] [--xlsx comp_set.xlsx]
     python sec.py screen --like CAT [--sic 3523,3531] [--min-revenue 500] [--max-revenue 20000]
     python sec.py owners OSK [--days 365]
@@ -62,7 +63,7 @@ def _prices(spec: str) -> dict:
         t, _, v = part.partition("=")
         now_, _, then_ = v.partition(":")
         try:
-            prices[t.strip().upper()] = [float(now_), float(then_)]
+            prices[t.strip().upper()] = [float(now_), float(then_)] if then_ else [float(now_)]
         except ValueError:
             raise SystemExit(f'Prices must be numbers, TICKER=now:year_ago (got "{part}").')
     return prices
@@ -89,6 +90,7 @@ def main() -> int:
     p = sub.add_parser("owners"); p.add_argument("ticker"); p.add_argument("--days", type=int, default=365); p.add_argument("--max-filings", type=int, default=80)
     p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
     p = sub.add_parser("pack"); p.add_argument("tickers", nargs="+"); p.add_argument("--xlsx", default="comp_set.xlsx"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--years", type=int, default=3)
+    p = sub.add_parser("multiples"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
@@ -101,9 +103,12 @@ def main() -> int:
             sys.stdout.reconfigure(encoding="utf-8")
             print(pack.pack(a.tickers, a.xlsx, _prices(a.prices), a.as_of, a.years))
             return 0
-        if a.cmd in ("margins", "ev", "ratios"):
+        if a.cmd in ("margins", "ev", "ratios", "multiples"):
             import analysis
-            if a.cmd == "ratios":
+            if a.cmd == "multiples":
+                import multiples
+                out, data = multiples.multiples(a.tickers, _prices(a.prices), a.as_of)
+            elif a.cmd == "ratios":
                 import ratios
                 out, data = ratios.ratios(a.tickers, a.years)
             elif a.cmd == "margins":
@@ -111,7 +116,7 @@ def main() -> int:
             else:
                 out, data = analysis.ev_bridge(a.tickers, _prices(a.prices), a.as_of)
             if a.xlsx:
-                analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios"}[a.cmd]: data}, out)
+                analysis.to_xlsx(a.xlsx, {{"margins": "EBITDA margin bridge", "ev": "EV bridge", "ratios": "Ratios", "multiples": "Trading multiples"}[a.cmd]: data}, out)
                 out += f"\n\nSpreadsheet written: {a.xlsx}"
             sys.stdout.reconfigure(encoding="utf-8")
             print(out)

@@ -11,7 +11,7 @@ ZIP="$1"
 CMD="${CMD:-podman}"
 $CMD rm -f edgar-mitm >/dev/null 2>&1 || true
 $CMD run -d --name edgar-mitm docker.io/mitmproxy/mitmproxy:11.1.3 \
-    mitmdump --listen-host 0.0.0.0 --listen-port 8080 --set block_global=false >/dev/null
+    mitmdump --listen-host 0.0.0.0 --listen-port 8080 --set block_global=false --set stream_large_bodies=256k >/dev/null
 for i in $(seq 1 30); do $CMD exec edgar-mitm test -f /home/mitmproxy/.mitmproxy/mitmproxy-ca-cert.pem && break; sleep 1; done
 PROXY_IP=$($CMD inspect -f '{{.NetworkSettings.IPAddress}}' edgar-mitm)
 # The client sees the SEC, PyPI and Yahoo at 127.0.0.1, so a direct connection fails and only the proxy works:
@@ -43,7 +43,7 @@ for args in CMDS:
     first = next((l for l in out.splitlines() if l.strip()), "")
     bad = [l for l in out.splitlines() if l.startswith(("Error", "Not found", "Could not reach"))]
     print(f"== {' '.join(args)[:60]:60} exit {p.returncode}  {time.time() - t:5.0f} s  peak so far {peak:5.0f} MB  {len(out):7,} chars | {first[:70]}")
-    for l in bad + [l for l in err.splitlines() if "Error" in l][-3:]:
+    for l in bad + (err.strip().splitlines()[-4:] if p.returncode else []):
         print("     ", l[:300])
 EOF
 $CMD run --rm $BLOCK -v "$WORK:/work" -w /work --memory 4g \

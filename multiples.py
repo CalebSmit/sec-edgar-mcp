@@ -1,0 +1,122 @@
+"""Trading multiples for a comp set: the guideline public company table.
+
+For each company, at the latest filing: market cap (price x cover-page shares),
+enterprise value (+ debt + preferred + noncontrolling interest - cash), and LTM
+revenue, EBITDA, EBIT and net income from the same snapshot as the margin bridge.
+Then EV / revenue, EV / EBITDA, EV / EBIT, P / E and price / book, with the
+low, 25th percentile, median, mean, 75th percentile and high across the set.
+
+A multiple whose denominator is zero or negative is "n/m" and left out of the
+statistics. Banks and insurers get P/E and P/B only. Prices come from the user
+(the firm's licensed source); without them Yahoo's unofficial endpoint is tried
+and the output says so.
+"""
+from __future__ import annotations
+
+import statistics
+from datetime import date
+
+import analysis
+import tools
+from tools import UserError, is_num, md_table, money
+
+
+def _latest(t: str):
+    c = tools.company(t)
+    fl = analysis._forms(c)
+    if not fl:
+        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR.")
+    return c, analysis.snapshot(c, fl[0], fl)
+
+
+def _q(vals: list[float], p: float) -> float:
+    s = sorted(vals)
+    if len(s) == 1:
+        return s[0]
+    k = (len(s) - 1) * p
+    lo, hi = int(k), min(int(k) + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+METRICS = [("EV / Revenue", "ev", "revenue"), ("EV / EBITDA", "ev", "ebitda"), ("EV / EBIT", "ev", "ebit"),
+           ("P / E", "mcap", "net_income"), ("P / B", "mcap", "equity")]
+
+
+def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None = None) -> tuple[str, list[dict]]:
+    ts = [t.strip().upper() for t in tickers if t.strip()][:25]
+    if not ts:
+        raise UserError("Give at least one ticker.")
+    prices = {k.upper(): v for k, v in (prices or {}).items()}
+    on = date.fromisoformat(as_of) if as_of else date.today()
+    _, res = analysis._run_all(ts, _latest)
+    rows, data, errors, sources, notes = [], [], [], [], []
+    yahoo = False
+    vals = {m: [] for m, _, _ in METRICS}
+    for t in ts:
+        r = res[t]
+        if isinstance(r, Exception):
+            errors.append(f"- {t}: {r}")
+            continue
+        c, s = r
+        cur = s.get("currency", "USD")
+        p = prices.get(t)
+        p = p[0] if isinstance(p, (list, tuple)) else p
+        psrc = "supplied"
+        if p is None:
+            if cur != "USD":
+                errors.append(f"- {t}: reports in {cur}; pass its price in {cur} per ordinary share (a US quote is often an ADR).")
+                continue
+            p, d = analysis.yahoo_close(t, on)
+            psrc, yahoo = f"Yahoo {d}", True
+        if not is_num(p) or not is_num(s["shares"]):
+            errors.append(f"- {t}: no " + ("price" if not is_num(p) else "share count on the cover page") + ".")
+            continue
+        L, B = s["lines"], s["bs"]
+        mcap = float(p) * s["shares"]
+        kind = analysis.financial_kind(c)
+        ev = None if kind else mcap + (B["debt"] or 0) + (B["pref"] or 0) + (B["nci"] or 0) - (B["cash"] or 0)
+        base = {"ev": ev, "mcap": mcap}
+        dens = {"revenue": L.get("revenue"), "ebitda": L.get("ebitda"), "ebit": L.get("ebit"), "net_income": L.get("net_income"),
+                "equity": B.get("equity")}
+        row = [t + (f" ({cur})" if cur != "USD" else ""), s["basis"].replace(" ended ", " "), f"{float(p):,.2f}", money(mcap), money(ev)]
+        rec = {"ticker": t, "company": c.name, "currency": cur, "basis": s["basis"], "price": float(p), "price_source": psrc,
+               "shares": s["shares"], "market_cap": mcap, "ev": ev, "ltm_revenue": dens["revenue"], "ltm_ebitda": dens["ebitda"],
+               "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"]}
+        for m, num, den in METRICS:
+            a, b = base[num], dens[den]
+            x = a / b if is_num(a) and is_num(b) and b > 0 else None
+            row.append(f"{x:.1f}x" if x is not None else "n/m")
+            rec[m] = x
+            if x is not None:
+                vals[m].append(x)
+        if B["debt"] is None and not kind:
+            notes.append(f"{t}: no debt line found on the balance sheet; EV counts none.")
+        if kind:
+            notes.append(f"{t}: {analysis.an(kind)}, so EV multiples are not meaningful; P/E and P/B shown.")
+        notes += [f"{t}: {n}" for n in s["notes"]]
+        rows.append(row)
+        data.append(rec)
+        for f in s["used"][:1]:
+            sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
+    stats = []
+    for lab, fn in (("High", max), ("75th percentile", lambda v: _q(v, 0.75)), ("Median", statistics.median),
+                    ("Mean", statistics.fmean), ("25th percentile", lambda v: _q(v, 0.25)), ("Low", min)):
+        stats.append([f"**{lab}**", "", "", "", ""] + [f"{fn(vals[m]):.1f}x" if vals[m] else "" for m, _, _ in METRICS])
+    head = ["Ticker", "Latest period", "Price", "Market cap ($M)", "EV ($M)"] + [m for m, _, _ in METRICS]
+    out = [f"## Trading multiples, prices as of {on.isoformat()}", "",
+           md_table(head, rows + ([["", "", "", "", ""] + [""] * len(METRICS)] + stats if rows else [])), "",
+           f"_Statistics over {len(rows)} companies, n/m excluded (negative or zero earnings or book value). EV = price x "
+           "cover-page shares + debt + preferred + noncontrolling interest - cash, at the latest balance sheet; LTM figures "
+           "as in the margin bridge (EBITDA = operating income + D&A, unadjusted). Market cap and EV are in each company's "
+           "reporting currency; multiples are comparable across currencies only if each price is in its own reporting "
+           "currency._", ""]
+    if yahoo:
+        out += ["**Some prices came from Yahoo Finance's unofficial endpoint.** Check them against the firm's licensed "
+                "source, or pass prices (`TICKER=price`).", ""]
+    if notes:
+        out += ["**Notes**", ""] + [f"- {n}" for n in dict.fromkeys(notes)] + [""]
+    if errors:
+        out += ["**Not included**", ""] + errors + [""]
+    out += ["---", "**Sources (SEC EDGAR)**", "", "| Ticker | Form | Filed | Period | Accession number | URL |",
+            "|---|---|---|---|---|---|"] + sources
+    return "\n".join(out), data

@@ -223,6 +223,16 @@ async def get_ratios(tickers: list[str], years: int = 3) -> str:
 
 
 @mcp.tool(annotations=READ)
+async def get_trading_multiples(tickers: list[str], prices: dict[str, float] | None = None, as_of: str | None = None) -> str:
+    """The guideline public company multiples table: for each company market cap, EV, and EV / revenue, EV / EBITDA,
+    EV / EBIT, P / E and P / B on LTM figures from its latest filing, with high, quartiles, median, mean and low.
+    prices = {"TICKER": price} from the firm's market data; if omitted, Yahoo's unofficial endpoint is tried and the
+    output says so. Banks and insurers get P/E and P/B only."""
+    import multiples
+    return await _run(lambda: multiples.multiples(tickers, {k: [v] for k, v in (prices or {}).items()}, as_of)[0])
+
+
+@mcp.tool(annotations=READ)
 async def get_ownership(ticker: str, days: int = 365, max_filings: int = 80) -> str:
     """Insiders and 5% holders: open-market buys and sells from Form 4s over the last `days`, by insider, with the
     10b5-1 flag (grants and exercises counted separately), and each holder's latest Schedule 13D or 13G stake."""

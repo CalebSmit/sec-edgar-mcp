@@ -85,7 +85,9 @@ def income_lines(df, col) -> dict:
             # IFRS names it ProfitLossFromOperatingActivities; its standard concept is the same as US GAAP's.
             "op_income": _concept(df, col, "OperatingIncomeLoss", "ProfitLossFromOperatingActivities"),
             "pretax": _std(df, col, "PretaxIncomeLoss"),
-            "interest": cost(_std(df, col, "InterestExpense", biggest=False))}
+            "interest": cost(_std(df, col, "InterestExpense", biggest=False)),
+            "net_income": next((v for v in (_std(df, col, k, biggest=False) for k in
+                                            ("NetIncomeToCommonShareholders", "NetIncome", "ProfitLoss")) if is_num(v)), None)}
 
 
 def da_line(df, col) -> tuple[float | None, str]:
@@ -113,6 +115,13 @@ def da_line(df, col) -> tuple[float | None, str]:
     return None, ""
 
 
+COMBINED_DEBT = ("DebtAndCapitalLeaseObligations", "DebtLongtermAndShorttermCombinedAmount",
+                 "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtInstrumentCarryingAmount")
+DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper", "DebtCurrent", "LongTermDebtCurrent", "LongTermDebtNoncurrent",
+              "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebtAndCapitalLeaseObligations", "NotesPayable",
+              "OtherLongTermDebtNoncurrent", "SeniorNotes", "ConvertibleNotesPayable", "SecuredDebt", "UnsecuredDebt")
+
+
 def balance_lines(df, col) -> dict:
     def total(stds):
         seen, vals, labs = set(), [], []
@@ -137,9 +146,22 @@ def balance_lines(df, col) -> dict:
         if pick_:
             debt = sum(v for _, v, _ in pick_)
             dl = [lab + (" (IFRS financial liabilities: may include leases and derivatives)" if not bor else "") for _, _, lab in pick_]
+    if debt is None:
+        # US GAAP lines the standard mapping leaves unmapped. CNH shows one "Debt" line tagged
+        # DebtAndCapitalLeaseObligations ($25.5 billion), so its EV had counted no debt at all.
+        rows = {str(r["concept"]).split("_")[-1]: (r.get(col), str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col))}
+        combined = next((k for k in COMBINED_DEBT if k in rows), None)
+        if combined:
+            debt, dl = rows[combined][0], [rows[combined][1]]
+        else:
+            parts = [k for k in DEBT_PARTS if k in rows]
+            if parts:
+                debt, dl = sum(rows[k][0] for k in parts), [rows[k][1] for k in parts]
     nci, nl = total(("MinorityInterestBalance", "TemporaryAndMezzanineFinancing"))
     pref, pl = total(("PreferredStock",))
-    return {"debt": debt, "cash": cash, "nci": nci, "pref": pref,
+    equity = next((v for v in (_std(df, col, k, biggest=False) for k in ("AllEquityBalance", "AllEquityBalanceIncludingMinorityInterest"))
+                   if is_num(v)), None)
+    return {"debt": debt, "cash": cash, "nci": nci, "pref": pref, "equity": equity,
             "lines": {"Debt": dl, "Cash": cl, "Noncontrolling interest": nl, "Preferred": pl}}
 
 
@@ -155,6 +177,26 @@ def cover_shares(xb) -> tuple[float | None, str]:
     return sum(f["numeric_value"] for f in vals if str(f.get("period_instant") or "") == latest), latest
 
 
+def share_classes(xb) -> list[tuple[str, float]]:
+    """Each class of common stock on the cover page, when there is more than one."""
+    try:
+        facts = xb.facts.query().by_concept("EntityCommonStockSharesOutstanding").execute()
+    except Exception:
+        return []
+    vals = [f for f in facts if is_num(f.get("numeric_value"))]
+    if not vals:
+        return []
+    latest = max(str(f.get("period_instant") or "") for f in vals)
+    out = []
+    for f in vals:
+        if str(f.get("period_instant") or "") == latest:
+            full = str(f.get("full_dimension_label") or "")
+            m = re.search(r"(?i)class [a-z0-9]+|series [a-z0-9]+|ordinary shares|common stock", full)
+            lab = m.group(0) if m else (full.split(": ")[-1] or "Common stock")
+            out.append((lab, float(f["numeric_value"])))
+    return out if len(out) > 1 else []
+
+
 # ---------- statements, extracted once per filing ----------
 # A parsed XBRL filing holds 50-100 MB; the three statements as tables are a few
 # KB. A comp set touches four filings a company, so the tables are kept (by
@@ -167,7 +209,7 @@ _ST_LOCK = threading.Lock()
 
 # The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
 # on one comp set) skips the download and parse. Bump the version when what is extracted changes.
-STATEMENTS_VERSION = 3
+STATEMENTS_VERSION = 4
 
 
 def _disk(key: str):
@@ -211,17 +253,28 @@ def statements(f) -> dict:
     return out
 
 
+# A parsed XBRL filing takes a few hundred MB while it is being read. Four threads parsing at once took a
+# process past 1.2 GB; parsing is mostly CPU under the GIL, so two at a time costs little speed (downloads
+# still overlap) and keeps a sandbox's memory in bounds.
+_PARSE = threading.Semaphore(int(__import__("os").environ.get("SEC_PARSE_PARALLEL", "2")))
+
+
 def _extract(f) -> dict:
     key = f.accession_no
     from edgar.financials import Financials
-    xb = f.xbrl()
-    if xb is None:
-        raise UserError(f"The {f.form} filed {f.filing_date} has no XBRL financial data.")
-    fin = Financials(xb)
-    out = {"inc": _frame(fin.income_statement()), "cf": _frame(fin.cash_flow_statement()), "bs": _frame(fin.balance_sheet())}
-    out["shares"], out["shares_date"] = cover_shares(xb)
-    out["currency"] = tools.currency_of(xb)
-    out["bs_shares"] = _std_any(out["bs"], ("SharesOutstanding",)) if out["bs"] is not None else None
+    with _PARSE:
+        xb = f.xbrl()
+        if xb is None:
+            raise UserError(f"The {f.form} filed {f.filing_date} has no XBRL financial data.")
+        fin = Financials(xb)
+        out = {"inc": _frame(fin.income_statement()), "cf": _frame(fin.cash_flow_statement()), "bs": _frame(fin.balance_sheet())}
+        out["shares"], out["shares_date"] = cover_shares(xb)
+        out["classes"] = share_classes(xb)
+        out["currency"] = tools.currency_of(xb)
+        out["bs_shares"] = _std_any(out["bs"], ("SharesOutstanding",)) if out["bs"] is not None else None
+        del xb, fin
+    import gc
+    gc.collect()
     with _ST_LOCK:
         _ST[key] = out
         while len(_ST) > 400:
@@ -322,8 +375,19 @@ def snapshot(c, f, all_filings) -> dict:
         shares, shares_date = bsh, str(tools.period(f))[:10]
     if st.get("currency", "USD") != "USD":
         notes.append(f"figures in {st['currency']} millions")
+    cls = st.get("classes") or []
+    if cls:
+        parts = ", ".join(f"{lab} {n / 1e6:,.1f}M" for lab, n in cls)
+        big, small = max(n for _, n in cls), min(n for _, n in cls)
+        warn = (" The counts differ by more than 100x, so the classes are probably not one-for-one (Berkshire's A converts "
+                "into 1,500 B): price each class, or convert to one class, before using the market cap.") if small and big / small > 100 else ""
+        notes.append(f"shares are the sum of {len(cls)} classes ({parts}), all at one price.{warn}")
     return {"filing": f, "used": used, "currency": st.get("currency", "USD"), "basis": basis, "is_rows": is_rows, "between": between, "period_end": str(tools.period(f))[:10], "lines": lines,
             "bs": balance_lines(bs, bcol), "bs_date": str(bcol)[:10], "shares": shares, "shares_date": shares_date, "notes": notes}
+
+
+def an(word: str) -> str:
+    return ("an " if word[:1].lower() in "aeiou" else "a ") + word
 
 
 def financial_kind(c) -> str:
@@ -355,7 +419,7 @@ def pair(ticker: str, allow_financials: bool = False) -> tuple:
     c = tools.company(ticker)
     kind = financial_kind(c)
     if kind and not allow_financials:
-        raise UserError(f"{c.name} is a {kind} (SIC {c.sic}): EBITDA, EBITDA margin and EV / EBITDA are not meaningful for it; "
+        raise UserError(f"{c.name} is {an(kind)} (SIC {c.sic}): EBITDA, EBITDA margin and EV / EBITDA are not meaningful for it; "
                         + FIN_ADVICE[kind] + ".")
     fl = _forms(c)
     if not fl:

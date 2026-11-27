@@ -70,4 +70,8 @@ Q = [
     ("owners", "Have Oshkosh insiders been buying or selling?", ["owners", "OSK", "--max-filings", "40"], [r"(?i)insider", r"13G"]),
     ("changes-1a", "What is new in Oshkosh's risk factors?", ["changes", "OSK", "1A", "--max", "4"], [r"(?i)\bnew\b", r"(?i)removed"]),
     ("facts-small", "Microsoft buybacks, not a wall of HTML", ["facts", "MSFT", "repurchase", "--limit", "15"], [r"(?i)repurchase"]),
+    ("multiples", "The GPC multiples table with medians", ["multiples", "CAT", "DE", "CNH", "AGCO", "OSK", "--prices",
+                                                           "CAT=561.31,DE=471.20,CNH=11.20,AGCO=104.50,OSK=128.40"],
+     [r"\*\*Median\*\*.*\dx", r"EV / EBITDA"]),
+    ("pack", "One workbook for the comp set", ["pack", "CAT", "AGCO", "OSK", "--xlsx", "eval/out/pack.xlsx"], [r"Workbook written"]),
 ]
