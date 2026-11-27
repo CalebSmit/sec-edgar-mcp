@@ -95,6 +95,7 @@ number. Without it: the latest.
 | A note: debt, leases, taxes, acquisitions, pensions, revenue, commitments | `python scripts/sec.py notes OSK debt` (list them: `notes OSK`) |
 | Any tagged figure in a filing: backlog ("remaining performance obligation"), buybacks, tax rate, warranty | `python scripts/sec.py facts OSK "repurchase"` |
 | One figure over many years or quarters, each value with its filing | `python scripts/sec.py history OSK Revenues` (`--quarterly`) |
+| The last 8 quarters: revenue, growth, margins, EBITDA (is the trend turning? seasonality?) | `python scripts/sec.py quarters OSK` |
 | Segments, geography, products, then MD&A | `python scripts/sec.py segments OSK` |
 | Business description and risk factors (comparability) | `python scripts/sec.py profile OSK` |
 | Peer table: SIC, FYE, revenue, growth, margins, D&A, CapEx | `python scripts/sec.py peers CAT DE CNH AGCO` |

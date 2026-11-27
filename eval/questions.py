@@ -75,5 +75,7 @@ Q = [
      [r"\*\*Median\*\*.*\dx", r"EV / EBITDA"]),
     ("as-of", "Margins as known at a past valuation date", ["margins", "CAT", "OSK", "--no-mdna", "--as-of", "2025-12-31"],
      [r"made public by 2025-12-31", r"\| CAT \| LTM ended 2025-09-30"]),
+    ("quarters", "Oshkosh's last eight quarters", ["quarters", "OSK"], [r"Q4 \(derived\)", r"EBITDA margin"]),
+    ("quarters-5253", "Deere's quarters (52/53-week year)", ["quarters", "DE"], [r"Q4 \(derived\)"]),
     ("pack", "One workbook for the comp set", ["pack", "CAT", "AGCO", "OSK", "--xlsx", "eval/out/pack.xlsx"], [r"Workbook written"]),
 ]

@@ -234,6 +234,15 @@ async def get_trading_multiples(tickers: list[str], prices: dict[str, float] | N
 
 
 @mcp.tool(annotations=READ)
+async def get_quarterly_trend(ticker: str, n: int = 8) -> str:
+    """The last n fiscal quarters (default 8): revenue, growth on the year, gross, EBIT and EBITDA margins. Q4 is
+    derived (fiscal year less nine months) and marked; quarterly D&A is the difference of year-to-date figures.
+    For "is the trend turning" and seasonality, which an LTM view hides."""
+    import quarters
+    return await _run(quarters.quarters, ticker, n)
+
+
+@mcp.tool(annotations=READ)
 async def get_ownership(ticker: str, days: int = 365, max_filings: int = 80) -> str:
     """Insiders and 5% holders: open-market buys and sells from Form 4s over the last `days`, by insider, with the
     10b5-1 flag (grants and exercises counted separately), and each holder's latest Schedule 13D or 13G stake."""
