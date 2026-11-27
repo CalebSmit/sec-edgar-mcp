@@ -98,14 +98,37 @@ Example prompts in Claude.ai:
 - **Ratios** come from the filed statements too. A first version read the
   pooled company facts, and Caterpillar came out with 135,087 days of
   inventory.
-- **Checked by an evaluation set:** `eval/questions.py` holds 52 analyst
+- **Debt** is the balance sheet's short-term, current and long-term debt, plus
+  any line under a company's own debt concept (Aebi Schmidt's term loans), named
+  and marked for checking. Finance leases count; operating leases and liability
+  totals never do. Without a debt line, the EV output says so rather than
+  counting zero.
+- **P/E** uses net income to common shareholders, from continuing operations
+  when there are discontinued ones, and is flagged when non-operating items
+  are over a quarter of pretax income. Banks get P/TBV and P/B, not EV multiples.
+- **What the output flags**, so a move is not read as the business changing:
+  acquisitions inside the window (not pro forma; from 8-K item 2.01 or cash
+  paid above 2% of revenue), 53-week years, year-earlier figures the latest
+  filing recasts, D&A that looks too low, EBIT built from pretax income, a
+  fiscal calendar change (then the latest fiscal year is used, never a spliced
+  LTM), one-time items management names with amounts, share classes that are
+  not one-for-one.
+- **Checked by an evaluation set:** `eval/questions.py` holds 57 analyst
   questions across industries whose filings differ (machinery, software,
   retail with 52/53-week years, banks, insurers, REITs, a spin-off, a recent
   IPO, 20-F and 40-F filers); `python eval/run.py` runs them and writes
-  `eval/report.md`. `eval/crosscheck.py` rebuilds LTM revenue, operating
-  income and D&A from company facts and flags any difference over 0.5%.
-  `eval/sandbox_test.sh` runs the Skill in a clean container whose only way
-  out is a TLS-intercepting proxy.
+  `eval/report.md` (57 of 57 pass). `eval/crosscheck.py` rebuilds LTM revenue,
+  operating income, D&A and net income from company facts (`--debt`: total
+  debt) and flags differences; over 69 companies, 418 figures match exactly and
+  every difference left is a reference gap or a line the reference leaves out.
+  `eval/sweep.py` runs margins and ratios over 48 companies in every sector
+  (`--as-of` for a past date). `eval/sandbox_test.sh` runs the Skill in a clean
+  container whose only way out is a TLS-intercepting proxy (14 of 14 commands).
+- **Reviewed by five analyst passes:** agents playing an analyst (or Claude
+  answering one) ran comp sets in pumps, software and consumer, building-
+  products distribution, small-cap specialty vehicles, and banks, brokers,
+  REITs and foreign filers, with only SKILL.md to go on. Each problem they
+  found is fixed and named in the commit log.
 
 The Skill has one more command, `pack`, which writes the whole comp set (margin bridge, ratios, multiples-ready EV
 bridge when prices are given) into one formatted workbook with a Sources sheet. A file of tickers (`comps.txt`) can
