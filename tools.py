@@ -49,7 +49,7 @@ class UserError(Exception):
 # looked up fresh.
 _LOCK = threading.Lock()
 _PARSED: OrderedDict[str, object] = OrderedDict()
-_MAX_PARSED = int(os.environ.get("PARSED_FILING_CACHE", "24"))
+_MAX_PARSED = int(os.environ.get("PARSED_FILING_CACHE", "4"))   # each parsed 10-K can hold 50-100 MB
 
 
 def _cached(key: str, make):

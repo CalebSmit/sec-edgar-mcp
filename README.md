@@ -72,6 +72,8 @@ works the same way (Azure Container Apps, Google Cloud Run, Railway, Fly.io).
    like a password.
 5. Your server address is `https://<service-name>.onrender.com/mcp`.
 
+**Memory: give it 1 GB.** Measured peak was about 440 MB with the default cache, during a six-company comparison plus a five-year statement pull; two people asking at once can double that.
+
 **One instance only.** The SEC allows 10 requests a second per IP. The
 server holds itself to 8 inside one process, and a second instance would
 double that.
@@ -161,7 +163,7 @@ python -m unittest discover tests            # offline tests
 | `MCP_PATH_SECRET` | optional | Also serves the server at `/<secret>/mcp` with no header. At least 24 characters, using only letters, digits, `-` and `_`. |
 | `SEC_RATE_LIMIT_PER_SEC` | optional | Defaults to 8. The SEC's limit is 10. |
 | `EDGAR_LOCAL_DATA_DIR` | optional | The HTTP cache folder. Defaults to `/data/edgar` in Docker. |
-| `PARSED_FILING_CACHE` | optional | How many parsed filings to keep in memory (default 24). |
+| `PARSED_FILING_CACHE` | optional | How many parsed filings to keep in memory (default 4). Each can take 50 to 100 MB. |
 
 Without `MCP_API_KEY` or `MCP_PATH_SECRET`, the HTTP server refuses to
 start, unless `ALLOW_NO_AUTH=true`.
