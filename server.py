@@ -127,15 +127,16 @@ async def get_filing_section(ticker: str, item: str, form: str = "10-K", offset:
 
 
 @mcp.tool(annotations=READ)
-async def explain_ebitda_margin_change(tickers: list[str], include_mdna: bool = True) -> str:
+async def explain_ebitda_margin_change(tickers: list[str], include_mdna: bool = True, as_of: str | None = None) -> str:
     """Why each company's EBITDA margin moved over the past year, for a whole comp set (up to 20 tickers) in one call.
     For each: LTM EBITDA and margin now vs the same period a year earlier, a basis-point bridge (gross margin, SG&A,
     R&D, other operating items, D&A) whose parts add up to the change, the actual lines inside "other operating
     items" (impairments, restructuring, gains on sales), 8-K events of the last 13 months (acquisitions, impairments,
     restructurings, and any non-reliance / restatement warning), and the MD&A sentences where management explains
-    margins, from both the latest 10-Q and the 10-K. Takes about 20 seconds per company; run the whole set at once."""
+    margins, from both the latest 10-Q and the 10-K. Takes about 20 seconds per company; run the whole set at once.
+    as_of = "YYYY-MM-DD" (a valuation date) uses only filings made public by then."""
     import analysis
-    return await _run(lambda: analysis.ebitda_margin_bridge(tickers, include_mdna)[0])
+    return await _run(lambda: analysis.ebitda_margin_bridge(tickers, include_mdna, as_of)[0])
 
 
 @mcp.tool(annotations=READ)
@@ -213,13 +214,13 @@ async def find_comparable_companies(sic: str | None = None, like: str | None = N
 
 
 @mcp.tool(annotations=READ)
-async def get_ratios(tickers: list[str], years: int = 3) -> str:
+async def get_ratios(tickers: list[str], years: int = 3, as_of: str | None = None) -> str:
     """Ratios and trends for a comp set from the filed statements: LTM and fiscal years of margins (gross, EBIT,
     EBITDA, net, FCF), leverage (debt and net debt / EBITDA, debt / equity), EBIT / interest, ROIC, ROE, tax rate,
     working-capital days (DSO, DIO, DPO), CapEx / revenue and / D&A, SBC, shareholder returns, revenue CAGR.
     Formulas are printed with the table. Same lines as explain_ebitda_margin_change."""
     import ratios
-    return await _run(lambda: ratios.ratios(tickers, years)[0])
+    return await _run(lambda: ratios.ratios(tickers, years, as_of)[0])
 
 
 @mcp.tool(annotations=READ)

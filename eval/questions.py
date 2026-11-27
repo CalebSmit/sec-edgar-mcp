@@ -73,5 +73,7 @@ Q = [
     ("multiples", "The GPC multiples table with medians", ["multiples", "CAT", "DE", "CNH", "AGCO", "OSK", "--prices",
                                                            "CAT=561.31,DE=471.20,CNH=11.20,AGCO=104.50,OSK=128.40"],
      [r"\*\*Median\*\*.*\dx", r"EV / EBITDA"]),
+    ("as-of", "Margins as known at a past valuation date", ["margins", "CAT", "OSK", "--no-mdna", "--as-of", "2025-12-31"],
+     [r"made public by 2025-12-31", r"\| CAT \| LTM ended 2025-09-30"]),
     ("pack", "One workbook for the comp set", ["pack", "CAT", "AGCO", "OSK", "--xlsx", "eval/out/pack.xlsx"], [r"Workbook written"]),
 ]

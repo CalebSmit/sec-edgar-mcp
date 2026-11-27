@@ -86,12 +86,12 @@ def main() -> int:
     p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12)
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40)
-    p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx")
+    p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx"); p.add_argument("--as-of")
     p = sub.add_parser("owners"); p.add_argument("ticker"); p.add_argument("--days", type=int, default=365); p.add_argument("--max-filings", type=int, default=80)
     p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
     p = sub.add_parser("pack"); p.add_argument("tickers", nargs="+"); p.add_argument("--xlsx", default="comp_set.xlsx"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--years", type=int, default=3)
     p = sub.add_parser("multiples"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
-    p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx")
+    p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx"); p.add_argument("--as-of")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
     if isinstance(getattr(a, "tickers", None), list):      # fulltext's --tickers is a comma-separated string
@@ -110,9 +110,9 @@ def main() -> int:
                 out, data = multiples.multiples(a.tickers, _prices(a.prices), a.as_of)
             elif a.cmd == "ratios":
                 import ratios
-                out, data = ratios.ratios(a.tickers, a.years)
+                out, data = ratios.ratios(a.tickers, a.years, a.as_of)
             elif a.cmd == "margins":
-                out, data = analysis.ebitda_margin_bridge(a.tickers, not a.no_mdna)
+                out, data = analysis.ebitda_margin_bridge(a.tickers, not a.no_mdna, a.as_of)
             else:
                 out, data = analysis.ev_bridge(a.tickers, _prices(a.prices), a.as_of)
             if a.xlsx and a.cmd == "multiples":

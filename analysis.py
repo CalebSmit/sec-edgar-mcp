@@ -292,12 +292,17 @@ def _std_any(df, names):
 
 
 # ---------- snapshots ----------
-def _forms(c, forms=("10-K", "10-Q", "20-F", "40-F")):
+def _forms(c, forms=("10-K", "10-Q", "20-F", "40-F"), as_of: str | None = None):
+    """The company's annual and quarterly reports, newest filed first. With as_of, only those filed on or
+    before that date: what was known or knowable at a valuation date."""
     out = []
     for form in forms:
         fl = c.get_filings(form=form)
         if fl is not None and len(fl):
-            out += list(fl.head(12))
+            items = list(fl.head(60 if as_of else 12))
+            if as_of:
+                items = [f for f in items if str(f.filing_date) <= as_of][:12]
+            out += items
     return sorted(out, key=lambda f: str(f.filing_date), reverse=True)
 
 
@@ -414,16 +419,16 @@ FIN_ADVICE = {"bank": "use price / tangible book, P/E, ROE and ROA, the efficien
                          "give the lines)"}
 
 
-def pair(ticker: str, allow_financials: bool = False) -> tuple:
+def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) -> tuple:
     """The latest snapshot and the one for the same fiscal period a year earlier."""
     c = tools.company(ticker)
     kind = financial_kind(c)
     if kind and not allow_financials:
         raise UserError(f"{c.name} is {an(kind)} (SIC {c.sic}): EBITDA, EBITDA margin and EV / EBITDA are not meaningful for it; "
                         + FIN_ADVICE[kind] + ".")
-    fl = _forms(c)
+    fl = _forms(c, as_of=as_of)
     if not fl:
-        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR.")
+        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR" + (f" filed by {as_of}." if as_of else "."))
     latest = fl[0]
     end = datetime.fromisoformat(str(tools.period(latest))[:10])
     target = end - timedelta(days=365)
@@ -577,15 +582,18 @@ EVENT_ITEMS = {"1.01": "material agreement", "2.01": "acquisition or disposal co
                "2.06": "material impairment", "4.02": "NON-RELIANCE on past financial statements (possible restatement)"}
 
 
-def events(c, days: int = 400) -> list[str]:
+def events(c, days: int = 400, as_of: str | None = None) -> list[str]:
     """8-Ks of the last ~13 months whose item numbers explain a margin or EV move, from the filing list
     (no documents downloaded). Item 4.02 is flagged loudly: the figures may be restated."""
     fl = c.get_filings(form="8-K")
     if fl is None or not len(fl):
         return []
-    since = (date.today() - timedelta(days=days)).isoformat()
+    end = date.fromisoformat(as_of) if as_of else date.today()
+    since = (end - timedelta(days=days)).isoformat()
     out = []
-    for f in list(fl.head(40)):
+    for f in list(fl.head(200 if as_of else 40)):
+        if as_of and str(f.filing_date) > as_of:
+            continue
         if str(f.filing_date) < since:
             break
         items = [i.strip() for i in str(getattr(f, "items", "") or "").split(",") if i.strip()]
@@ -611,8 +619,8 @@ def _run_all(tickers, fn):
     return ts, results
 
 
-def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple[str, list[dict]]:
-    ts, res = _run_all(tickers, pair)
+def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: str | None = None) -> tuple[str, list[dict]]:
+    ts, res = _run_all(tickers, lambda t: pair(t, as_of=as_of))
     summary, bridge, detail, errors, data, sources = [], [], [], [], [], []
     for t in ts:
         r = res[t]
@@ -653,7 +661,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple
         oth = other_items(prev, now)
         if oth and "Other operating items" in parts and abs(parts["Other operating items"]) >= 0.0025:
             block += ["Inside \"other operating items\" (LTM, a year earlier -> latest; costs positive, income in brackets):", ""] + [f"- {x}" for x in oth] + [""]
-        ev_ = events(c)
+        ev_ = events(c, as_of=as_of)
         if ev_:
             block += ["8-K events in the last 13 months:", ""] + [f"- {x}" for x in ev_] + [""]
         if include_mdna:
@@ -669,7 +677,8 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True) -> tuple
         detail += block
         for f in {x.accession_no: x for x in now["used"] + prev["used"]}.values():
             sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
-    out = ["## EBITDA margin: latest twelve months vs the same period a year earlier", "",
+    out = ["## EBITDA margin: latest twelve months vs the same period a year earlier"
+           + (f" (filings made public by {as_of})" if as_of else ""), "",
            md_table(["Ticker", "Latest period", "Revenue growth", "EBITDA prior ($M)", "EBITDA latest ($M)", "Margin prior",
                      "Margin latest", "Change (bps)", "Biggest driver"], summary), "",
            "**Where the change came from (basis points of revenue; the parts add up to the change)**", "",
@@ -716,7 +725,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
     today = date.fromisoformat(as_of) if as_of else date.today()
     year_ago = today.replace(year=today.year - 1) if not (today.month == 2 and today.day == 29) else today - timedelta(days=365)
     prices = {k.upper(): v for k, v in (prices or {}).items()}
-    ts, res = _run_all(tickers, pair)
+    ts, res = _run_all(tickers, lambda t: pair(t, as_of=as_of))
     summary, mult, detail, errors, data, sources = [], [], [], [], [], []
     yahoo_used = False
     for t in ts:
@@ -799,7 +808,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
         detail += [f"### {t}: {c.name}", ""] + [w + "\n" for w in warn] + [f"Balance sheet at {prev['bs_date']} and {now['bs_date']}; prices: {psrc}.", "",
                    md_table(["", "A year earlier", "Latest"], rows), "",
                    "Lines used (latest balance sheet): " + "; ".join(f"{k}: {', '.join(v) or 'none'}" for k, v in lines.items()), ""]
-        ev_ = events(c)
+        ev_ = events(c, as_of=as_of)
         if ev_:
             detail += ["8-K events in the last 13 months (acquisitions, disposals and financings move debt and cash):", ""] + [f"- {x}" for x in ev_] + [""]
         notes = sorted(set(now["notes"] + prev["notes"]))
@@ -807,7 +816,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
             detail += ["Notes: " + "; ".join(notes) + ".", ""]
         for f in {x.accession_no: x for x in [now["filing"], prev["filing"]]}.values():
             sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
-    out = ["## Enterprise value: latest vs a year earlier", "",
+    out = ["## Enterprise value: latest vs a year earlier" + (f" (filings made public by {as_of})" if as_of else ""), "",
            "**What moved EV ($M; the effects add up to the change)**", "",
            md_table(["Ticker", "EV a year earlier", "EV latest", "Change", "Share price", "Share count", "Debt", "Cash", "NCI and preferred"], summary), "",
            "**Multiple or earnings? (EV change split into LTM EBITDA growth at the old multiple, and the change in multiple)**", "",

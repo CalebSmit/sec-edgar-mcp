@@ -25,12 +25,12 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
     ts = [t.strip().upper() for t in tickers if t.strip()]
     if not ts:
         raise UserError("Give at least one ticker.")
-    m_md, m_data = analysis.ebitda_margin_bridge(ts, include_mdna)
-    r_md, r_data = ratios.ratios(ts, years)
+    m_md, m_data = analysis.ebitda_margin_bridge(ts, include_mdna, as_of)
+    r_md, r_data = ratios.ratios(ts, years, as_of)
     sheets = {"EBITDA margin bridge": m_data, "Ratios": r_data}
     parts = [_head(m_md), _head(r_md)]
     mds = [m_md, r_md]
-    if prices:
+    if prices and any(len(v) == 2 for v in prices.values()):      # the EV bridge needs a price a year ago too
         e_md, e_data = analysis.ev_bridge(ts, prices, as_of)
         sheets["EV bridge"] = e_data
         parts.append(_head(e_md))

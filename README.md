@@ -84,6 +84,8 @@ Example prompts in Claude.ai:
   so is a D&A taken from a company-specific line.
 - **Nothing is normalized.** Add-backs and adjustments are the analyst's
   call. The keyword search finds the disclosures to base them on.
+- **Valuation dates.** `as_of` (`--as-of` in the Skill) on the margin and EV bridges, ratios, multiples and
+  the pack uses only filings made public on or before that date: what was known or knowable then.
 - **Foreign filers** (20-F, 40-F) are read like 10-K filers: their IFRS
   statements, in the reporting currency, which every table names. They file
   no 10-Q, so their latest period is the fiscal year. EV needs their price

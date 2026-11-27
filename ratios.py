@@ -123,9 +123,9 @@ def fmt(k, v):
     return money(v) if kind == "m" else f"{v:.1f}x" if kind == "x" else f"{v:,.0f}" if kind == "d" else pct(v)
 
 
-def company_ratios(ticker: str, years: int = 3) -> dict:
+def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dict:
     c = tools.company(ticker)
-    fl = analysis._forms(c)
+    fl = analysis._forms(c, as_of=as_of)
     tenks = [f for f in fl if f.form.startswith(tools.ANNUAL)]
     if not tenks:
         raise UserError(f"{c.name} has no 10-K, 20-F or 40-F on EDGAR.")
@@ -194,12 +194,12 @@ FORMULAS = ("EBITDA = EBIT (operating income as reported) + D&A from the cash fl
             "leverage and coverage then mix the industrial and the lending business.")
 
 
-def ratios(tickers: list[str], years: int = 3) -> tuple[str, list[dict]]:
+def ratios(tickers: list[str], years: int = 3, as_of: str | None = None) -> tuple[str, list[dict]]:
     ts = [t.strip().upper() for t in tickers if t.strip()][:20]
     if not ts:
         raise UserError("Give at least one ticker.")
     years = max(1, min(int(years or 3), 6))
-    _, res = analysis._run_all(ts, lambda t: company_ratios(t, years))
+    _, res = analysis._run_all(ts, lambda t: company_ratios(t, years, as_of))
     out, data, errors, comp, sources = [], [], [], [], []
     for t in ts:
         r = res[t]
@@ -220,7 +220,7 @@ def ratios(tickers: list[str], years: int = 3) -> tuple[str, list[dict]]:
             data.append({"ticker": t, "company": c.name, "period": lab, **v})
         for f in r["used"]:
             sources.append(f"| {t} | {f.form} | {f.filing_date} | {tools.period(f)} | {f.accession_no} | {f.homepage_url} |")
-    head = ["## Ratios from the filed statements", ""]
+    head = ["## Ratios from the filed statements" + (f" (filings made public by {as_of})" if as_of else ""), ""]
     if comp:
         head += [md_table(["Ticker", "Latest", "Revenue ($M)", "EBITDA margin", "EBIT margin", "Net debt / EBITDA", "EBIT / interest",
                            "ROIC", "FCF margin", "Revenue CAGR (FY)"], comp), ""]

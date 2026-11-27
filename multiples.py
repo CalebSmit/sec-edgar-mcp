@@ -21,9 +21,9 @@ import tools
 from tools import UserError, is_num, md_table, money
 
 
-def _latest(t: str):
+def _latest(t: str, as_of: str | None = None):
     c = tools.company(t)
-    fl = analysis._forms(c)
+    fl = analysis._forms(c, as_of=as_of)
     if not fl:
         raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR.")
     return c, analysis.snapshot(c, fl[0], fl)
@@ -48,7 +48,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         raise UserError("Give at least one ticker.")
     prices = {k.upper(): v for k, v in (prices or {}).items()}
     on = date.fromisoformat(as_of) if as_of else date.today()
-    _, res = analysis._run_all(ts, _latest)
+    _, res = analysis._run_all(ts, lambda t: _latest(t, as_of))
     rows, data, errors, sources, notes = [], [], [], [], []
     yahoo = False
     vals = {m: [] for m, _, _ in METRICS}
@@ -105,7 +105,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
                     ("Mean", statistics.fmean), ("25th percentile", lambda v: _q(v, 0.25)), ("Low", min)):
         stats.append([f"**{lab}**", "", "", "", ""] + [f"{fn(vals[m]):.1f}x" if vals[m] else "" for m, _, _ in METRICS])
     head = ["Ticker", "Latest period", "Price", "Market cap ($M)", "EV ($M)"] + [m for m, _, _ in METRICS]
-    out = [f"## Trading multiples, prices as of {on.isoformat()}", "",
+    out = [f"## Trading multiples, prices as of {on.isoformat()}" + (f"; filings made public by {as_of}" if as_of else ""), "",
            md_table(head, rows + ([["", "", "", "", ""] + [""] * len(METRICS)] + stats if rows else [])), "",
            f"_Statistics over {len(rows)} companies, n/m excluded (negative or zero earnings or book value). EV = price x "
            "cover-page shares + debt + preferred + noncontrolling interest - cash, at the latest balance sheet; LTM figures "

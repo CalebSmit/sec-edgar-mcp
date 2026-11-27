@@ -51,6 +51,10 @@ python scripts/sec.py multiples CAT DE CNH AGCO --prices CAT=561.31,DE=471.20,CN
 - `ratios`: LTM and fiscal years of margins, leverage, coverage, ROIC, ROE, working-capital days, CapEx, SBC,
   shareholder returns and revenue CAGR, from the same filed statements as `margins`. Formulas print with it.
 
+**Valuation date.** If the user gives one (or says "as of"), pass `--as-of YYYY-MM-DD` to `margins`, `ev`,
+`ratios`, `multiples` and `pack`: only filings made public by that date are used (known or knowable), and the
+prices must be as of that date too. Without it, everything is the latest filing.
+
 Answering "why", in this order:
 1. Lead with the comp-set table, then one short paragraph per company.
 2. Say which bridge part drove the change (e.g. "-314 bps from gross margin").
