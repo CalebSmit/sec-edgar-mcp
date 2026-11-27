@@ -78,6 +78,15 @@ def orientation(df, col) -> float:
 def income_lines(df, col) -> dict:
     L = _income_lines(df, col)
     _pretax_fallback(L, df, col)
+    # Discontinued operations (zero when there are none, so LTM arithmetic works across periods). Middleby's
+    # net income of $3M for a quarter held a $129M loss from discontinued operations: P/E uses continuing.
+    disc = _concept(df, col, "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
+                    "IncomeLossFromDiscontinuedOperationsNetOfTax", "DiscontinuedOperationIncomeLossFromDiscontinuedOperationNetOfTax",
+                    "ProfitLossFromDiscontinuedOperations")
+    if not is_num(disc):
+        disc = _std(df, col, "DiscontinuedOperations", biggest=False)
+    L["disc_ops"] = disc if is_num(disc) else 0.0
+    L["net_income_cont"] = L["net_income"] - L["disc_ops"] if is_num(L.get("net_income")) else None
     return L
 
 
@@ -500,7 +509,28 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
                 return c, now, prev
         raise UserError(f"{c.name}: no filing for the period a year before {end.date()}, and no two consecutive fiscal years "
                         "to compare (a recent listing or a changed fiscal calendar).")
-    return c, snapshot(c, latest, fl), snapshot(c, prior, fl)
+    now, prev = snapshot(c, latest, fl), snapshot(c, prior, fl)
+    _restated(latest, prior, now)
+    return c, now, prev
+
+
+def _restated(latest, prior, now) -> None:
+    """Flag year-earlier figures that the latest filing shows differently (a spin-off or sale recast as
+    discontinued operations, an accounting change). The bridge compares with the year-earlier filing as it
+    was filed: Honeywell's year-earlier revenue was 40,670 there and 36,889 recast."""
+    try:
+        a, b = statements(latest)["inc"], statements(prior)["inc"]
+        kind = "FY" if latest.form.startswith(tools.ANNUAL) else "YTD"
+        ca, cb = _col(a, kind), _col(b, kind)
+        if len(ca) < 2 or not cb:
+            return
+        recast, orig = _std(a, ca[1], "Revenue"), _std(b, cb[0], "Revenue")
+        if is_num(recast) and is_num(orig) and orig and abs(recast / orig - 1) > 0.01:
+            now["notes"].append(f"the latest filing shows the year-earlier {kind} revenue as {money(recast)} against {money(orig)} "
+                                "as first filed (recast, e.g. for discontinued operations): the year-earlier column here is as "
+                                "first filed, so growth and margin changes mix in the recast")
+    except Exception:
+        pass
 
 
 def _ratio(lines, key):

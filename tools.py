@@ -644,7 +644,34 @@ def get_segment_and_mda(ticker: str, max_chars: int = 15000, offset: int = 0) ->
     return "\n".join(out) + source(c, f)
 
 
+CORE_FORMS = ("10-K", "10-Q", "8-K", "20-F", "40-F", "6-K")
+
+
+def primary_html_text(f) -> str:
+    """The primary document's text, fetched alone. For a proxy statement edgartools downloads the whole
+    submission (every image inside it) to find the document: Starbucks' DEF 14A took 2 min 40 s that way,
+    and 1.3 s fetched directly. The filing list already names the primary document."""
+    pd_ = getattr(f, "primary_document", None)
+    if not pd_ or not str(pd_).lower().endswith((".htm", ".html")):
+        return ""
+    from edgar.httprequests import download_file
+    import lxml.html
+    raw = download_file(f"{f.base_dir}/{pd_}", as_text=False)
+    raw = raw if isinstance(raw, bytes) else str(raw).encode("utf-8")
+    raw = re.sub(rb"(?i)<(p|div|tr|br|li|h[1-6]|table)\b", lambda m: b"\n\n<" + m.group(1), raw)
+    text = lxml.html.fromstring(raw).text_content()
+    text = re.sub(r"[ \t\r\f\v\xa0]+", " ", text)
+    return re.sub(r"\n\s*\n(\s*\n)+", "\n\n", text)
+
+
 def _filing_text(f) -> str:
+    if not str(f.form).upper().startswith(CORE_FORMS):
+        try:
+            t = primary_html_text(f)
+            if len(t) > 2000:
+                return t
+        except Exception:
+            pass
     text = f.text() or ""
     if f.form.startswith("8-K"):   # the substance of an 8-K (the press release) is usually in exhibit 99
         for a in f.attachments:

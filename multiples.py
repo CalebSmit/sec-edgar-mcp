@@ -76,7 +76,11 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         kind = analysis.financial_kind(c)
         ev = None if kind else mcap + (B["debt"] or 0) + (B["pref"] or 0) + (B["nci"] or 0) - (B["cash"] or 0)
         base = {"ev": ev, "mcap": mcap}
-        dens = {"revenue": L.get("revenue"), "ebitda": L.get("ebitda"), "ebit": L.get("ebit"), "net_income": L.get("net_income"),
+        if is_num(L.get("disc_ops")) and L["disc_ops"] and is_num(L.get("net_income_cont")):
+            notes.append(f"{t}: P/E on income from continuing operations ({money(L['net_income_cont'])}); net income including "
+                         f"discontinued operations was {money(L['net_income'])}")
+        ni = L.get("net_income_cont") if is_num(L.get("net_income_cont")) else L.get("net_income")
+        dens = {"revenue": L.get("revenue"), "ebitda": L.get("ebitda"), "ebit": L.get("ebit"), "net_income": ni,
                 "equity": B.get("equity")}
         row = [t + (f" ({cur})" if cur != "USD" else ""), s["basis"].replace(" ended ", " "), f"{float(p):,.2f}", money(mcap), money(ev)]
         rec = {"ticker": t, "company": c.name, "currency": cur, "basis": s["basis"], "price": float(p), "price_source": psrc,

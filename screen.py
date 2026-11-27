@@ -110,16 +110,19 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
         raise UserError(f"No EDGAR filers under SIC {', '.join(codes)}.")
     tick = _tickers()
     rev = {}
-    for tag in REVENUE_TAGS:      # a company's figure from the first tag it used for that year
-        for cik, r in _frame(tag, yr).items():
-            if cik in pool and cik not in rev:
+
+    def take(tag, year):
+        # the largest positive figure across the revenue tags: Flowserve tags Revenues as 0 and its revenue
+        # under the ASC 606 tag, so the first tag found showed it at 0.0 and a revenue floor dropped it
+        for cik, r in _frame(tag, year).items():
+            if cik in pool and (r.get("val") or 0) > 0 and (cik not in rev or r["val"] > rev[cik]["val"]):
                 rev[cik] = r
+    for tag in REVENUE_TAGS:
+        take(tag, yr)
     if not rev and yr == date.today().year - 1:      # early in the year, few companies have filed last year's 10-K
         yr -= 1
         for tag in REVENUE_TAGS:
-            for cik, r in _frame(tag, yr).items():
-                if cik in pool and cik not in rev:
-                    rev[cik] = r
+            take(tag, yr)
     opi = {cik: r for cik, r in _frame("OperatingIncomeLoss", yr).items() if cik in pool}
     rows, skipped = [], 0
     for cik, co in pool.items():

@@ -251,6 +251,14 @@ class NetIncome(unittest.TestCase):
         L = analysis.income_lines(inc, "Y")
         self.assertEqual(L["net_income"], 4566.0)
         self.assertEqual(L["pretax"], 6017.0)       # rebuilt as net income + tax
+        self.assertEqual((L["disc_ops"], L["net_income_cont"]), (0.0, 4566.0))
+
+    def test_discontinued_operations_are_taken_out_for_pe(self):
+        # Middleby's 10-K: the line has no standard concept
+        inc = frame(["Y"], [("us-gaap_IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity", "Discontinued", None, [-645.0]),
+                            ("us-gaap_NetIncomeLoss", "Net income", "NetIncome", [-210.0])])
+        L = analysis.income_lines(inc, "Y")
+        self.assertEqual(L["net_income_cont"], 435.0)
 
 
 class ForeignFilers(unittest.TestCase):

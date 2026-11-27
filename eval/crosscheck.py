@@ -25,6 +25,7 @@ GROUPS = {
     "revenue": research.SYNONYMS[0] + ["RevenuesNetOfInterestExpense", "OperatingLeasesIncomeStatementLeaseRevenue"],
     "op_income": ["OperatingIncomeLoss"],
     "da": research.SYNONYMS[2] + ["DepreciationAmortizationAndOther"],
+    "net_income": ["NetIncomeLoss"],
 }
 
 
