@@ -118,3 +118,12 @@ and a test.
   rate, stale 10-K notes. All fixed and checked live.
 - 15:25 Quarterly trend (Q4 derived; four quarters add up to the bridge's LTM). Broad sweep over 48
   companies running; second review (software and consumer, ad hoc questions) running.
+- 15:30 Sweep: 46 of 48 clean; FedEx (fiscal calendar change: last two fiscal years compared) and
+  UnitedHealth (managed care is not an insurer) fixed.
+- 15:38 Second review found: Salesforce's quarterly D&A negative (three-month cash flow column taken as
+  year to date), Nike's debt note wrong (10-Q had none), EX-99.1 vs EX-99, quarters one ticker only, CLI
+  hints naming MCP tools, 53-week years unflagged. All fixed.
+- 15:45 Intuit's net income read as its pretax income (a mis-mapped row); every blank ratio now says why.
+- 15:49 69-company cross-check with net income: 418 exact matches; fixed continuing-operations P/E
+  (Middleby 163x -> 22.7x), recast year-earlier figures flagged (Honeywell), Flowserve's zero revenue tag in
+  the screen, proxies read from the primary document (4 min 21 s -> 5 s for a search, 128 s -> 3 s to read).

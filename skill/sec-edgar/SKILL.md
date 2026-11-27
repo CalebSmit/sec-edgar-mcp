@@ -22,8 +22,11 @@ block. Run a whole comp set in one command, not one company at a time. When the
 user names a comp set, save it (`comps.txt`, tickers separated by commas or new
 lines) and pass the file wherever tickers go: `python scripts/sec.py margins comps.txt`.
 
-`pack` does the whole comp set at once: margins, ratios and (with prices) EV in one formatted workbook with a
-Sources sheet: `python scripts/sec.py pack comps.txt --prices CAT=561.31:573.73,DE=... --xlsx comp_set.xlsx`.
+`pack` does the whole comp set at once, in one formatted workbook with a Read me and a Sources sheet: the margin
+bridge and ratios always; with prices, a live trading-multiples sheet (change a price and every multiple and
+median recalculates); with prices now and a year ago (`TICKER=now:year_ago`), the EV bridge too:
+`python scripts/sec.py pack comps.txt --prices CAT=561.31:573.73,DE=471.20:410.15 --xlsx comp_set.xlsx`.
+Give the workbook to the user as a file to download.
 
 ## The comp-set questions
 
@@ -61,8 +64,11 @@ Answering "why", in this order:
 3. Explain it only with what the output shows: the named lines (an impairment a year ago, restructuring), the
    8-K events (an acquisition explains revenue growth and new debt), and MD&A sentences, quoted with the filing.
 4. If the output does not explain a move, say so. Never invent a reason.
-5. If any company shows a NON-RELIANCE 8-K, warn first: its figures may be restated.
-6. Offer the spreadsheet (`--xlsx`) and give it to the user as a file to download.
+5. Pass on every flag the output raises, in the company's paragraph: not pro forma (an acquisition inside
+   the window), a 53-week year, year-earlier figures recast, D&A that looks too low, a changed fiscal calendar,
+   EBIT built from pretax income. Each changes how far the move can be read as the business changing.
+6. If any company shows a NON-RELIANCE 8-K, warn first: its figures may be restated.
+7. Offer the spreadsheet (`--xlsx`) and give it to the user as a file to download.
 
 **Banks and insurers** get no EBITDA bridge or EV: the output says why and what to use (P/TBV, P/E, ROE,
 efficiency or combined ratio). **Foreign filers** (20-F, 40-F) work everywhere, in their reporting currency
