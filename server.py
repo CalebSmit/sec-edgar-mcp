@@ -1,0 +1,184 @@
+"""SEC EDGAR MCP server for guideline public company (GPC) valuation research.
+
+    python server.py                      # stdio, for Claude Desktop on this computer
+    python server.py --transport http     # Streamable HTTP on $PORT (default 8000), for Claude.ai
+
+Over HTTP the MCP endpoint is /mcp and /health answers without auth (for the
+host's health check). Auth, checked on every MCP request:
+
+- MCP_API_KEY: requests must send "Authorization: Bearer <key>". In Claude.ai
+  this is the custom connector's Request headers setting (a beta some
+  organizations do not have yet).
+- MCP_PATH_SECRET: additionally serves the endpoint at /<secret>/mcp with no
+  header, for organizations without Request headers. The URL is then the
+  credential: anyone who has it can query (public SEC data) through this
+  server, so treat it like a password and rotate it if it leaks.
+
+The HTTP server refuses to start with neither set, unless ALLOW_NO_AUTH=true.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import os
+import re
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).with_name(".env"))
+
+import anyio  # noqa: E402
+from mcp.server.mcpserver import MCPServer  # noqa: E402
+from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
+from mcp.types import ToolAnnotations  # noqa: E402
+from starlette.responses import JSONResponse, PlainTextResponse  # noqa: E402
+
+import tools  # noqa: E402
+
+INSTRUCTIONS = """Live SEC EDGAR data for guideline public company (GPC) valuation work: company lookup, 10-K business
+and risk text, as-reported financial statements with 10-Q year-to-date and LTM, segments and MD&A, keyword search of a
+filing (for EBITDA add-backs and normalization), and a side-by-side peer table. Each answer is fetched from sec.gov when
+asked and ends with a Source block (company, CIK, form, filing date, accession number, sec.gov URL). Cite that block when
+you use a figure, and never fill a figure the tools did not return. USD figures are in millions unless marked."""
+
+mcp = MCPServer(name="SEC EDGAR (GPC research)", instructions=INSTRUCTIONS, version="1.0.0")
+READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+
+
+async def _run(fn, *args):
+    """edgartools is synchronous: run it in a worker thread so one slow filing does not stall other analysts."""
+    try:
+        return await anyio.to_thread.run_sync(lambda: fn(*args))
+    except tools.UserError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:  # anything else: say what failed, without a traceback
+        raise ToolError(f"{type(e).__name__}: {e}") from e
+
+
+@mcp.tool(annotations=READ)
+async def search_company(query: str) -> str:
+    """Look up a company by name, ticker or CIK. Returns its CIK, tickers, exchange, SIC code and industry, fiscal
+    year-end, filer category, and the dates and links of its three most recent 10-K, 10-Q and 8-K filings.
+    Use this first when you only have a company name."""
+    return await _run(tools.search_company, query)
+
+
+@mcp.tool(annotations=READ)
+async def get_gpc_business_profile(ticker: str, max_chars: int = 15000, risk_offset: int = 0) -> str:
+    """Item 1 (Business) and Item 1A (Risk Factors) from the company's latest 10-K, to judge whether it is a
+    comparable guideline company: products and services, end markets, customer concentration, geography.
+    Text is split evenly within max_chars; Risk Factors are long, so pass risk_offset (given at the end of the
+    section) to read further."""
+    return await _run(tools.get_gpc_business_profile, ticker, max_chars, risk_offset)
+
+
+@mcp.tool(annotations=READ)
+async def get_financial_statements(ticker: str, years: int = 3) -> str:
+    """Income statement, balance sheet and cash flow statement for the last `years` fiscal years (1 to 10), as the
+    company reported them in its 10-Ks (its own line items and labels), plus year-to-date figures from the latest
+    10-Q and an LTM column (fiscal year + current YTD - prior YTD) when a 10-Q is newer than the 10-K.
+    USD millions except per-share figures."""
+    return await _run(tools.get_financial_statements, ticker, years)
+
+
+@mcp.tool(annotations=READ)
+async def get_segment_and_mda(ticker: str, max_chars: int = 15000, offset: int = 0) -> str:
+    """Revenue (and operating income where tagged) by business segment, geography and product for the latest two
+    fiscal years with growth, from the latest 10-K's XBRL, followed by Item 7 (MD&A) text on the key drivers.
+    Pass offset to read further into MD&A."""
+    return await _run(tools.get_segment_and_mda, ticker, max_chars, offset)
+
+
+@mcp.tool(annotations=READ)
+async def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K", max_matches: int = 8) -> str:
+    """Search the latest filing of filing_type (10-K, 10-Q or 8-K; for an 8-K the press-release exhibits are
+    included) for a term such as "restructuring", "stock-based compensation", "non-GAAP", "impairment",
+    "acquisition", "litigation" or "one-time". Returns each matching paragraph with the paragraphs around it,
+    to find EBITDA add-backs and normalization adjustments."""
+    return await _run(tools.search_filing_footnotes, ticker, keyword, filing_type, max_matches)
+
+
+@mcp.tool(annotations=READ)
+async def compare_gpc_peers(tickers: list[str]) -> str:
+    """Side-by-side table for up to 15 peer tickers from each one's latest 10-K: SIC code, fiscal year-end, revenue,
+    revenue growth, gross margin, operating margin, D&A and CapEx, with a source row per company and notes on any
+    figure that had to be derived or is missing."""
+    return await _run(tools.compare_gpc_peers, tickers)
+
+
+@mcp.tool(annotations=READ)
+async def list_filings(ticker: str, form: str = "10-K", limit: int = 10) -> str:
+    """List a company's filings of one form type (10-K, 10-Q, 8-K, DEF 14A, S-1, 20-F, ...), newest first, with
+    filing date, period, accession number and sec.gov link."""
+    return await _run(tools.list_filings, ticker, form, limit)
+
+
+@mcp.tool(annotations=READ)
+async def get_filing_section(ticker: str, item: str, form: str = "10-K", offset: int = 0, max_chars: int = 15000) -> str:
+    """Any item from the latest 10-K or 10-Q by number, e.g. "7A" (market risk), "8" (financial statements and notes),
+    "2" (properties), "3" (legal proceedings). Pass offset to page through a long item."""
+    return await _run(tools.get_filing_section, ticker, item, form, offset, max_chars)
+
+
+# ---------- HTTP: health check and auth ----------
+@mcp.custom_route("/health", methods=["GET"], include_in_schema=False)
+async def health(_request):
+    return JSONResponse({"ok": True})
+
+
+class Auth:
+    """Bearer key on /mcp, and optionally /<secret>/mcp with no header. Everything else but /health is 404."""
+
+    def __init__(self, app, api_key: str, path_secret: str):
+        self.app, self.key, self.secret = app, api_key, path_secret
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        if path == "/health":
+            return await self.app(scope, receive, send)
+        if self.secret and (path == f"/{self.secret}/mcp" or path == f"/{self.secret}/mcp/"):
+            scope = dict(scope, path="/mcp", raw_path=b"/mcp")
+            return await self.app(scope, receive, send)
+        if path.rstrip("/") == "/mcp":
+            if not self.key and not self.secret:
+                return await self.app(scope, receive, send)        # ALLOW_NO_AUTH
+            got = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
+            if self.key and hmac.compare_digest(got.encode(), f"Bearer {self.key}".encode()):
+                return await self.app(scope, receive, send)
+            return await PlainTextResponse("Unauthorized", status_code=401,
+                                           headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
+        return await PlainTextResponse("Not found", status_code=404)(scope, receive, send)
+
+
+def http_app():
+    key = os.environ.get("MCP_API_KEY", "").strip()
+    secret = os.environ.get("MCP_PATH_SECRET", "").strip().strip("/")
+    if not key and not secret and os.environ.get("ALLOW_NO_AUTH", "").lower() != "true":
+        sys.exit("Refusing to serve HTTP without auth: set MCP_API_KEY and/or MCP_PATH_SECRET (or ALLOW_NO_AUTH=true).")
+    if secret and not re.fullmatch(r"[A-Za-z0-9_-]{24,}", secret):
+        sys.exit("MCP_PATH_SECRET must be 24 or more letters, digits, - or _ (it is the password, and it goes in a URL).")
+    # host="0.0.0.0" keeps the SDK from turning on localhost-only Host checks, which would
+    # reject requests that reach a cloud server under its public name.
+    app = mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0")
+    return Auth(app, key, secret)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="SEC EDGAR MCP server")
+    ap.add_argument("--transport", choices=["stdio", "http"], default=os.environ.get("MCP_TRANSPORT", "stdio"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+    a = ap.parse_args()
+    tools.configure()
+    if a.transport == "stdio":
+        mcp.run("stdio")
+        return
+    import uvicorn
+    uvicorn.run(http_app(), host="0.0.0.0", port=a.port, proxy_headers=True, forwarded_allow_ips="*", log_level="info")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,18 @@
+# Render Blueprint: Dashboard > New > Blueprint, pick this repository.
+# One instance only (see the Dockerfile: the SEC rate limit is per process).
+services:
+  - type: web
+    name: sec-edgar-mcp
+    runtime: docker
+    plan: starter            # always on; the free plan sleeps after 15 minutes and Claude.ai may time out waking it
+    region: ohio
+    healthCheckPath: /health
+    numInstances: 1
+    autoDeploy: true
+    envVars:
+      - key: SEC_EDGAR_USER_AGENT
+        sync: false          # asked for when the Blueprint is created: "Company Name contact@company.com"
+      - key: MCP_API_KEY
+        generateValue: true  # a random key; copy it from the Environment tab
+      - key: MCP_PATH_SECRET
+        sync: false          # optional; only if your Claude.ai organization has no Request headers option (see README)

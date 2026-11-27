@@ -1,0 +1,190 @@
+# sec-edgar-mcp
+
+Live SEC EDGAR data inside Claude.ai, for guideline public company (GPC)
+valuation and market research. Ask Claude about a company's 10-K, 10-Q or
+8-K and it calls this server, which fetches the filing from sec.gov at that
+moment. There's no copy to keep up to date: a filing the SEC posted a minute
+ago is found.
+
+Every answer ends with a **Source** block naming the filing it came from:
+company, CIK, ticker, form, filing date, period, accession number and the
+sec.gov link. Use it to trace any figure to the filing.
+
+## The tools
+
+| Tool | What it returns |
+|---|---|
+| `search_company(query)` | A company by name, ticker or CIK: SIC code and industry, fiscal year-end, filer category, and the latest three 10-K, 10-Q and 8-K filings with links. |
+| `get_gpc_business_profile(ticker)` | Item 1 (Business) and Item 1A (Risk Factors) from the latest 10-K, for judging comparability. Long sections page with `risk_offset`. |
+| `get_financial_statements(ticker, years=3)` | Income statement, balance sheet and cash flow statement **as the company reported them** (its own lines and labels) for up to 10 years, joined across 10-Ks. Also year-to-date figures from the latest 10-Q, and an LTM column (fiscal year + current YTD − prior YTD). |
+| `get_segment_and_mda(ticker)` | Revenue by segment, geography and product for two years with growth, from the 10-K's XBRL, then Item 7 (MD&A). |
+| `search_filing_footnotes(ticker, keyword, filing_type="10-K")` | Every paragraph mentioning a term ("restructuring", "stock-based compensation", "non-GAAP", "impairment", "acquisition"), with the paragraphs around it. On an 8-K it searches the press release exhibits too. |
+| `compare_gpc_peers(tickers)` | Up to 15 peers side by side: SIC, fiscal year-end, revenue, growth, gross and operating margin, D&A, CapEx. Includes a source row per company, and notes on any figure that had to be calculated or is missing. |
+| `list_filings(ticker, form)` | Any form type (10-K, 10-Q, 8-K, DEF 14A, S-1, 20-F...), newest first. |
+| `get_filing_section(ticker, item, form="10-K")` | Any item by number, such as 7A (market risk), 8 (statements and notes) or 3 (legal proceedings). |
+
+Example prompts in Claude.ai:
+
+> Find guideline public companies for a mid-sized agricultural equipment
+> maker. Start with CAT, DE, CNH and AGCO: compare them, then check each
+> one's business description for end markets and customer concentration.
+
+> Pull AGCO's statements for five years and LTM, then search its latest 10-K
+> for restructuring and impairment charges I might add back to EBITDA.
+
+### How the figures are built (read this before relying on them)
+
+- **Statements are as reported.** They are built from the XBRL statements
+  in the company's own 10-Ks, not the SEC's pooled "company facts". In
+  testing, the pooled data put Caterpillar's cost of revenue at $49M.
+- **Later years win.** The latest 10-K sets the lines and labels. Earlier
+  years come from earlier 10-Ks, and if a year was restated, the newer
+  figure is used.
+- **LTM** is computed only where the same XBRL line is in both the 10-K and
+  the 10-Q. Otherwise the cell is left blank. Per-share figures are never
+  summed.
+- **Peer table:** a figure the 10-K doesn't report is left blank, and a note
+  says why. Deere, for example, has no operating income line. Gross margin
+  calculated as revenue minus cost of revenue is marked as calculated, and
+  so is a D&A taken from a company-specific line.
+- **Nothing is normalized.** Add-backs and adjustments are the analyst's
+  call. The keyword search finds the disclosures to base them on.
+
+## Run it in the cloud (always on, always current)
+
+Claude.ai connects to a server at a public HTTPS address, so this has to
+run somewhere other than your laptop. The instructions below use
+**Render**: its Starter plan (about $7 a month when this was written; check
+current pricing) keeps the server always on, and it redeploys
+itself whenever this repository changes. Any host that runs a Dockerfile
+works the same way (Azure Container Apps, Google Cloud Run, Railway, Fly.io).
+
+1. Sign in at [render.com](https://render.com). Click **New > Blueprint** and
+   pick this repository. Render reads `render.yaml`.
+2. When asked, fill in:
+   - `SEC_EDGAR_USER_AGENT`: your firm's name and a contact email, for example
+     `Acme Valuation Research research@acme.com`. The SEC requires this. It's
+     how they contact you instead of blocking you.
+   - `MCP_PATH_SECRET`: leave it blank for now. See step 5.
+3. Click **Apply**. The first build takes a few minutes. The **Logs** tab
+   should end with `Uvicorn running`.
+4. Go to **Environment** and copy `MCP_API_KEY`. Render generated it. Treat it
+   like a password.
+5. Your server address is `https://<service-name>.onrender.com/mcp`.
+
+**One instance only.** The SEC allows 10 requests a second per IP. The
+server holds itself to 8 inside one process, and a second instance would
+double that.
+
+## Connect it in Claude.ai
+
+The steps follow Anthropic's
+[custom connector guide](https://claude.com/docs/connectors/custom) and
+[authentication notes](https://claude.com/docs/connectors/building/authentication).
+
+**Team or Enterprise:** an Owner adds it once for everyone.
+
+1. Go to **Organization settings > Connectors**, then **Add > Custom**, and
+   choose **Web**.
+2. Name it `SEC EDGAR`. For the server URL, enter
+   `https://<service-name>.onrender.com/mcp`.
+3. Under **Authentication**, choose **No sign-in**.
+4. Open **Request headers** and choose `authorization`. For the value, enter
+   `Bearer ` followed by the key: the word Bearer, a space, then the key.
+   Claude sends exactly what you type. Mark it **Required**.
+5. Click **Add**. Each person then turns it on from the tools and connectors
+   menu in a chat.
+
+**If there is no Request headers section:** that option is a beta, and not
+every organization has it yet. Use the secret path instead:
+
+1. Generate a secret:
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`
+2. In Render, set `MCP_PATH_SECRET` to the secret, and save. Render restarts
+   the server.
+3. In Claude.ai, add the connector with **No sign-in** and the URL
+   `https://<service-name>.onrender.com/<secret>/mcp`.
+
+With the secret path, the URL itself is the password. Anyone who has the
+URL can query public SEC data through your server, and it will appear in
+Render's request logs. Share it only with the person adding the connector.
+If it leaks, change it in Render and update the connector.
+
+**Pro or Max (one person):** go to **Settings > Connectors > Add custom
+connector** and use the same URL and auth.
+
+You can't edit a connector's authentication after adding it. To change the
+key, delete the connector and add it again.
+
+## Test it on your own computer first (Claude Desktop)
+
+```bash
+git clone https://github.com/CalebSmit/sec-edgar-mcp
+cd sec-edgar-mcp
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env          # then set SEC_EDGAR_USER_AGENT in .env
+```
+
+Then, in Claude Desktop, open **Settings > Developer > Edit Config**
+(`claude_desktop_config.json`) and add the server, using your own paths:
+
+```json
+{
+  "mcpServers": {
+    "sec-edgar": {
+      "command": "C:\\path\\to\\sec-edgar-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\sec-edgar-mcp\\server.py"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop. The tools appear under the connectors icon.
+
+To run the HTTP server locally and check it end to end:
+
+```bash
+set MCP_API_KEY=anything-long
+python server.py --transport http            # http://localhost:8000/mcp
+python tests/smoke_http.py http://localhost:8000 anything-long
+python -m unittest discover tests            # offline tests
+```
+
+## Settings
+
+| Variable | Needed | What |
+|---|---|---|
+| `SEC_EDGAR_USER_AGENT` | yes | `"Company Name contact@company.com"`. The SEC blocks requests without it. |
+| `MCP_API_KEY` | for HTTP | Requests must send `Authorization: Bearer <key>`. |
+| `MCP_PATH_SECRET` | optional | Also serves the server at `/<secret>/mcp` with no header. At least 24 characters, using only letters, digits, `-` and `_`. |
+| `SEC_RATE_LIMIT_PER_SEC` | optional | Defaults to 8. The SEC's limit is 10. |
+| `EDGAR_LOCAL_DATA_DIR` | optional | The HTTP cache folder. Defaults to `/data/edgar` in Docker. |
+| `PARSED_FILING_CACHE` | optional | How many parsed filings to keep in memory (default 24). |
+
+Without `MCP_API_KEY` or `MCP_PATH_SECRET`, the HTTP server refuses to
+start, unless `ALLOW_NO_AUTH=true`.
+
+## Freshness and caching
+
+- A company's filing list and XBRL facts are re-fetched after 30 seconds
+  (edgartools' cache rules). "Latest 10-K" therefore always means the latest
+  one on EDGAR.
+- A filed document never changes. Once downloaded it is cached, and once
+  parsed it is kept in memory, keyed by accession number. A second question
+  about the same filing takes a fraction of a second.
+
+## What leaves the server
+
+Only requests to sec.gov, carrying your `SEC_EDGAR_USER_AGENT`. The server
+stores nothing about the people using it. The host's logs record each
+request (time and path, not the question asked). The tool calls themselves
+name tickers: anyone with access to the host can see which companies were
+looked up.
+
+## Built with
+
+[edgartools](https://github.com/dgunning/edgartools) (MIT) for EDGAR access and
+XBRL parsing, and the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
+This is not affiliated with or endorsed by the SEC.
