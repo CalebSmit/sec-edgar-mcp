@@ -377,7 +377,7 @@ def search_company(query: str) -> str:
             cands = [company(q)]
         except Exception:
             cands = []
-    others = ""
+    others, warn = "", ""
     if not cands:
         res = find_company(q, top_n=8)
         if res is None or res.empty:
@@ -386,6 +386,12 @@ def search_company(query: str) -> str:
                             "or fulltext for the name to see who reported the deal.")
         ciks = list(res.ciks)[:8]
         cands = [company(str(ciks[0]))]
+        qw = {w for w in re.findall(r"[a-z]{3,}", q.lower()) if w not in ("inc", "corp", "group", "company", "the", "holdings")}
+        nw = set(re.findall(r"[a-z]{3,}", cands[0].name.lower()))
+        if qw and not qw & nw:
+            # "REV Group" returned REA Group and "Shyft Group" Sony: a company taken over drops off the list
+            warn = ("**The best match shares no word with your query, so the company you mean may have been taken over or "
+                      "delisted.** Try fulltext for its name to see who reported the deal.\n\n")
         if len(ciks) > 1:
             rows = []
             for t, n, k in zip(list(res.tickers)[:8], list(res.results["company"])[:8] if "company" in res.results else [""] * 8, ciks):
@@ -398,7 +404,7 @@ def search_company(query: str) -> str:
     rows = [["Name", c.name], ["CIK", c.cik], ["Ticker(s)", ", ".join(c.tickers or []) or "n/a"],
             ["Exchange(s)", exch or "n/a"], ["SIC code", c.sic or "n/a"], ["Industry (SIC description)", c.industry or "n/a"],
             ["Fiscal year end", fye_txt or "n/a"], ["Filer category", getattr(c, "filer_category", "") or "n/a"]]
-    out = [f"## {c.name}", "", md_table(["Field", "Value"], rows), "", "**Recent filings**", ""]
+    out = ([warn] if warn else []) + [f"## {c.name}", "", md_table(["Field", "Value"], rows), "", "**Recent filings**", ""]
     frows = []
     for form in ("10-K", "10-Q", "8-K"):
         fl = c.get_filings(form=form)

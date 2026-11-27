@@ -131,9 +131,23 @@ def newest_periodic(c):
     return max(cands, key=lambda x: str(x.filing_date))
 
 
+NOTE_SYNONYMS = {"debt": ["debt", "borrowing", "credit", "financing", "notes payable", "obligations", "loans"],
+                 "leases": ["lease"], "acquisitions": ["acquisition", "business combination"],
+                 "taxes": ["income tax", "taxes"], "pension": ["pension", "retirement", "postretirement", "benefit plans"],
+                 "revenue": ["revenue"], "segments": ["segment"], "commitments": ["commitment", "contingenc"]}
+
+
 def _title_match(notes, key):
     if key.isdigit():
         return next((n for n in notes if str(n.number) == key), None)
+    syn = NOTE_SYNONYMS.get(key.lower().rstrip("s") + "s", NOTE_SYNONYMS.get(key.lower()))
+    if syn:
+        # Miller Industries' debt is in "Long-Term Obligations"; "debt" alone fell through to the note that
+        # mentioned it most, the business-combination note
+        for w in syn:
+            hit = [n for n in notes if w in n.title.lower()]
+            if hit:
+                return min(hit, key=lambda n: len(n.title))
     words = key.lower().split()
     scored = [(sum(w in n.title.lower() for w in words), -len(n.title), n) for n in notes]
     scored = [x for x in scored if x[0] > 0]

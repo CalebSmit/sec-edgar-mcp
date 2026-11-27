@@ -124,7 +124,10 @@ def ownership(ticker: str, days: int = 365, max_filings: int = 80) -> str:
     if hs:
         rows = []
         for f, o, who in sorted(hs, key=lambda x: -(float(getattr(x[1], "total_percent", 0) or 0))):
-            rows.append([", ".join(who[:2]), f.form.replace("SCHEDULE ", ""), "passive" if "13G" in f.form else "may seek influence",
+            pct_ = float(getattr(o, "total_percent", 0) or 0)
+            kind_ = ("below 5% now (sold, or holdings moved to another entity)" if pct_ < 5 else
+                     "passive" if "13G" in f.form else "13D: may seek influence (read Item 4 for the purpose; a deal's seller files one too)")
+            rows.append([", ".join(who[:2]), f.form.replace("SCHEDULE ", ""), kind_,
                          f"{float(o.total_percent):.2f}%" if getattr(o, "total_percent", None) is not None else "",
                          f"{int(o.total_shares):,}" if getattr(o, "total_shares", None) else "", str(getattr(o, "event_date", "") or ""),
                          str(f.filing_date), f"[{f.accession_no}]({f.homepage_url})"])

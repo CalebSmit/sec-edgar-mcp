@@ -35,12 +35,10 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
         sheets["EV bridge"] = e_data
         parts.append(_head(e_md))
         mds.append(e_md)
-    mult = None
-    if prices:
-        import multiples
-        mu_md, mult = multiples.multiples(ts, {k: v[:1] for k, v in prices.items()}, as_of)
-        parts.insert(0, _head(mu_md.split("\n**Notes**")[0]))
-        mds.append(mu_md)
+    import multiples      # without prices it tries Yahoo and says so, as the multiples command does
+    mu_md, mult = multiples.multiples(ts, {k: v[:1] for k, v in (prices or {}).items()}, as_of)
+    parts.insert(0, _head(mu_md.split("\n**Notes**")[0]))
+    mds.append(mu_md)
     srcs = [s for md in mds for s in workbook.sources_from_md(md)]
     workbook.write(path, sheets, srcs)
     if mult:

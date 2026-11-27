@@ -127,6 +127,16 @@ number. Without it: the latest.
 A figure that is not tagged (headcount, store count, backlog at some companies) is in the text: use
 `footnotes` or `read`. If nothing answers the question, say so; never fill it in.
 
+**Checks before you hand over a number**
+- *EV:* the "Lines used" for debt should match the debt note (`notes X debt`). A line marked "(not a standard
+  debt concept: check)" was added from the company's own tag; say so.
+- *P/E:* if the output says non-operating items are a large share of pretax income, P/E rests on a gain or
+  investment income: find it (`footnotes X "gain"`) before using the multiple.
+- *A company you cannot find* may have been taken over (its ticker leaves the SEC list): `fulltext "Company Name"`
+  shows who reported the deal; then use the buyer.
+- `profile`, `notes`, `footnotes`, `owners`, `changes` take one ticker each: run them in turn for a comp set.
+  `peers`, `margins`, `ev`, `ratios`, `multiples`, `quarters` and `pack` take the whole set.
+
 ## Rules
 
 - **Never state a figure the commands did not return.** If a cell is blank, say so and why (the output's notes

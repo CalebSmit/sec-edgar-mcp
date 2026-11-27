@@ -179,6 +179,18 @@ def balance_lines(df, col) -> dict:
     # when it is the long-term line, the current portion is not added again.
     lt_total = any(str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt" for _, r in df.iterrows())
     debt, dl = total(("ShortTermDebt", "LongTermDebt") if lt_total else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"))
+    if not lt_total:
+        # Debt lines the standard mapping leaves out, added to those it found: Aebi Schmidt's term loans
+        # ($488M) are its own concept, aebi_LongTermDebtExcludingCurrentMaturitiesAndLoansPayable, and only
+        # its current portion and shareholder loans ($101M) were counted, understating EV by about $490M.
+        extra = [(r.get(col), str(r.get("label"))) for _, r in df.iterrows()
+                 if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and r.get(col) > 0
+                 and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
+                               r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
+                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|lease|capitalized", str(r["concept"]))]
+        if extra:
+            debt = (debt or 0) + sum(v for v, _ in extra)
+            dl = dl + [lab + " (not a standard debt concept: check)" for _, lab in extra]
     cash, cl = total(("CashAndMarketableSecurities",))
     if cash is None:
         cash, cl = total(("CashAndCashEquivalents",))
@@ -545,7 +557,13 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
         now, prev = snapshot(c, annual[0], fl), snapshot(c, annual[1], fl)
         now["notes"].append(str(e).split(": ", 1)[-1] + "; the last two fiscal years are compared instead")
         return c, now, prev
-    prev = snapshot(c, prior, fl)
+    try:
+        prev = snapshot(c, prior, fl)
+    except UserError as e:
+        # Aebi Schmidt listed in 2025: its latest LTM exists (ratios and multiples use it), the year-earlier one
+        # needs a 10-K it never filed. Say that, instead of only the low-level reason.
+        raise UserError(f"{c.name}: the latest LTM ({now['basis']}) can be built, but not the one a year earlier "
+                        f"({e}); a recent listing or merger. Use ratios, multiples and quarters for it.") from None
     _restated(latest, prior, now)
     return c, now, prev
 
