@@ -70,8 +70,13 @@ prices must be as of that date too. Without it, everything is the latest filing.
 | `margins`, `ev`, `ratios`, `multiples`, `pack`, `quarters`, `history` | `notes`, `footnotes`, `facts`, `read`, `changes`, `section` | `peers`, `screen`, `profile`, `owners`, `segments` |
 
 A date in `--which` finds the nearest period (a 10-Q too, when the form is left at 10-K). After a fiscal calendar change the output says no LTM can be built and uses the latest fiscal year:
-say so, and that it may be stale against the valuation date. A ticker that is not found may belong to a company
-taken over or delisted: search for its name or the buyer.
+say so, and that it may be stale against the valuation date.
+
+**Companies with no ticker now.** A guideline set at a past valuation date often holds companies since taken
+over or delisted (Activision, Tiffany, Xilinx). Their filings are all still on EDGAR under the CIK. Wherever a
+ticker goes, a CIK or the full company name works too: `multiples "activision blizzard" 743988 TTWO --as-of
+2021-12-31 --prices "activision blizzard=66.53,743988=212,TTWO=177.7"`. `search "company name"` lists every
+filer with that name, current or not, with its CIK. Old tickers are not kept: use the name.
 
 Answering "why", in this order:
 1. Lead with the comp-set table, then one short paragraph per company.
@@ -156,8 +161,8 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
   investment income: find it (`footnotes X "gain"`) before using the multiple.
 - *The right company:* check the name in each output's heading is the one the user meant. Tickers are reused:
   "PARA" now belongs to Parabolic Technologies, not Paramount. If in doubt, `search` the name first.
-- *A company you cannot find* may have been taken over (its ticker leaves the SEC list): `fulltext "Company Name"`
-  shows who reported the deal; then use the buyer.
+- *A company you cannot find* may have been taken over (its ticker leaves the SEC list): `search` its name for
+  the CIK and use that with `--as-of`; `fulltext "Company Name"` shows who reported the deal.
 - `profile`, `notes`, `footnotes`, `owners`, `changes` take one ticker each: run them in turn for a comp set.
   `peers`, `margins`, `ev`, `ratios`, `multiples`, `quarters` and `pack` take the whole set.
 

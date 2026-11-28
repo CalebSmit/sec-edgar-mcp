@@ -91,19 +91,89 @@ def _cached(key: str, make):
 
 
 # ---------- helpers ----------
+# A guideline set as of a past valuation date holds companies since taken over (Activision, Tiffany, Twitter).
+# Their tickers have left the SEC's list, but the filings are all there under the CIK. _ALIAS lets a comp set
+# carry a readable label for such a company ("ACTIVISION") that still resolves to its CIK.
+_ALIAS: dict[str, int] = {}
+
+
+def edgar_names(query: str, limit: int = 6) -> list[tuple[int, str]]:
+    """Every EDGAR filer whose name matches, current or not: (CIK, name). EDGAR's own name lookup, which
+    unlike the ticker list keeps companies that were taken over or delisted."""
+    from urllib.parse import quote
+    from edgar.httprequests import download_json
+    try:
+        j = download_json(f"https://efts.sec.gov/LATEST/search-index?keysTyped={quote(query.strip())}")
+    except Exception:
+        return []
+    out = []
+    for h in (j.get("hits") or {}).get("hits") or []:
+        try:
+            out.append((int(h["_id"]), str(h["_source"].get("entity") or "")))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return out[:limit]
+
+
 def company(ident: str) -> Company:
     ident = (ident or "").strip()
     if not ident:
         raise UserError("Give a ticker, CIK or company name.")
+    key = _ALIAS.get(ident.upper(), ident)
     try:
-        c = Company(int(ident) if ident.isdigit() else ident.upper())
+        c = Company(int(key) if str(key).isdigit() else ident.upper())
     except Exception:
         c = None
     if c is None or getattr(c, "not_found", False):
-        raise UserError(f'No SEC registrant found for "{ident}". A ticker drops out of the SEC list when the company is taken '
-                        "over or delisted (Beacon Roofing, BECN, became part of QXO in 2025): search for the name, or for the "
-                        "buyer, with search_company; fulltext finds who mentions it.")
+        # a name lookup on a short ticker finds look-alikes (ATVI -> "ATVISO LTD"), so only for longer text
+        names = edgar_names(ident) if not ident.isdigit() and (len(ident) > 5 or " " in ident) else []
+        words = set(re.findall(r"[a-z0-9]+", ident.lower()))
+        exact = [(k, n) for k, n in names if words and words <= set(re.findall(r"[a-z0-9]+", n.lower()))]
+        if len(ident) > 5 and len(exact) == 1:      # a full name with one match ("activision blizzard"): use it
+            try:
+                c = Company(exact[0][0])
+            except Exception:
+                c = None
+            if c is not None and not getattr(c, "not_found", False):
+                return c
+        hint = ""
+        if names:
+            hint = (" EDGAR filers with a matching name, including companies since taken over: "
+                    + "; ".join(f"{n} (CIK {k})" for k, n in names) + ". Use the CIK in place of the ticker in any command.")
+        raise UserError(f'No current SEC ticker or registrant "{ident}". A ticker leaves the SEC list when the company is '
+                        "taken over or delisted (Beacon Roofing, BECN, became part of QXO in 2025), but its filings stay "
+                        "under its CIK." + (hint or " Search for the company's full name with search_company to get its "
+                                            "CIK; fulltext finds who reported a deal."))
     return c
+
+
+def idents(tickers: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Give a CIK or a full name in a comp set a readable label, and remember what it stands for.
+
+    "718877" printed as the row label of a comp table tells the reader nothing. A company with a current
+    ticker gets the ticker; one without gets the first word or two of its name ("ACTIVISION"). Returns the
+    labels and {what was typed: label}, so prices keyed by what was typed can follow."""
+    out, mapping = [], {}
+    for t in tickers:
+        raw = t.strip()
+        if not (raw.isdigit() or " " in raw or len(raw) > 6):
+            out.append(raw.upper())
+            continue
+        try:
+            c = company(raw)
+        except UserError:
+            out.append(raw.upper())      # let the command report it with the full message
+            continue
+        label = ticker_of(c)
+        if not label:
+            w = [x for x in re.findall(r"[A-Za-z0-9&]+", c.name.upper()) if x not in ("THE", "INC", "CORP", "CO", "LTD", "PLC")]
+            label = w[0] if w and len(w[0]) >= 5 else " ".join(w[:2]) or str(c.cik)
+            if label in _ALIAS and _ALIAS[label] != int(c.cik):
+                label = f"{label} {c.cik}"
+        _ALIAS[label.upper()] = int(c.cik)
+        mapping[raw.upper()] = label
+        out.append(label)
+    return list(dict.fromkeys(out)), mapping
 
 
 # A foreign private issuer files its annual report on 20-F (or 40-F from Canada) instead of a 10-K.
@@ -417,17 +487,32 @@ def search_company(query: str) -> str:
         except Exception:
             cands = []
     others, warn = "", ""
+    former = ""
     if not cands:
         res = find_company(q, top_n=8)
+        names = edgar_names(q)
+        if names:
+            former = ("\n\n**Every EDGAR filer with a matching name (current or not; use the CIK in place of a ticker "
+                      "in any command)**\n\n" + md_table(["Name", "CIK"], [[n, k] for k, n in names]))
         if res is None or res.empty:
-            raise UserError(f'Nothing on EDGAR matches "{q}". If it was a listed company, it may have been taken over or '
-                            "delisted (its ticker then leaves the SEC list): search for the company's full name or its buyer, "
-                            "or fulltext for the name to see who reported the deal.")
+            if names:
+                cands = [company(str(names[0][0]))]
+                res = None
+            else:
+                raise UserError(f'Nothing on EDGAR matches "{q}". If it was a listed company, it may have been taken over or '
+                                "delisted (its ticker then leaves the SEC list): search for the company's full name or its "
+                                "buyer, or fulltext for the name to see who reported the deal.")
+    if not cands:
         ciks = list(res.ciks)[:8]
         cands = [company(str(ciks[0]))]
         qw = {w for w in re.findall(r"[a-z]{3,}", q.lower()) if w not in ("inc", "corp", "group", "company", "the", "holdings")}
         nw = set(re.findall(r"[a-z]{3,}", cands[0].name.lower()))
-        if qw and len(qw & nw) * 2 < len(qw):      # "national storage affiliates" -> National Presto shares one word
+        full = [k for k, n in names if qw and qw <= set(re.findall(r"[a-z]{3,}", n.lower()))]
+        if qw and len(qw & nw) * 2 < len(qw) and full:
+            # "Shyft Group" returned Sony from the ticker list; EDGAR's name lookup has SHYFT GROUP, INC. itself
+            cands = [company(str(full[0]))]
+            ciks = []
+        elif qw and len(qw & nw) * 2 < len(qw):      # "national storage affiliates" -> National Presto shares one word
             # "REV Group" returned REA Group and "Shyft Group" Sony: a company taken over drops off the list
             warn = ("**The best match shares no word with your query, so the company you mean may have been taken over or "
                       "delisted.** Try fulltext for its name to see who reported the deal.\n\n")
@@ -453,7 +538,10 @@ def search_company(query: str) -> str:
         for f in list(fl.head(3)):
             frows.append([form, str(f.filing_date), f.accession_no, f.homepage_url])
     out.append(md_table(["Form", "Filed", "Accession number", "URL"], frows))
-    return "\n".join(out) + others + source(c)
+    if not (c.tickers or []):
+        out.insert(0, f"**{c.name} has no current ticker (taken over, delisted or never listed): use CIK {c.cik} in place "
+                      "of a ticker; for figures as they stood then, add --as-of with the valuation date.**\n")
+    return "\n".join(out) + others + former + source(c)
 
 
 def get_gpc_business_profile(ticker: str, max_chars: int = 15000, risk_offset: int = 0) -> str:

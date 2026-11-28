@@ -456,6 +456,29 @@ class Screen(unittest.TestCase):
         self.assertEqual(got, [{"cik": 18230, "name": "CATERPILLAR INC", "state": "TX", "sic": "3531"}])
 
 
+class FormerFilerTests(unittest.TestCase):
+    """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
+
+    class C:
+        not_found = False
+
+        def __init__(self, cik, name, tickers):
+            self.cik, self.name, self.tickers = cik, name, tickers
+
+    def test_cik_gets_a_label_that_resolves_back(self):
+        made = {718877: self.C(718877, "Activision Blizzard, Inc.", []), 18230: self.C(18230, "CATERPILLAR INC", ["CAT"])}
+        old = tools.Company
+        tools.Company = lambda k: made[k] if k in made else self.C(0, "", [])
+        try:
+            labels, mapping = tools.idents(["718877", "0000018230", "DE"])
+            self.assertEqual(labels, ["ACTIVISION", "CAT", "DE"])
+            self.assertEqual(mapping["718877"], "ACTIVISION")
+            self.assertEqual(tools.company("ACTIVISION").cik, 718877)
+        finally:
+            tools.Company = old
+            tools._ALIAS.clear()
+
+
 class FinancialKindTests(unittest.TestCase):
     """Brokers and asset managers (SIC 62xx) are judged by their balance sheet, not the code alone."""
 

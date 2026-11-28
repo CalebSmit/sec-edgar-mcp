@@ -137,7 +137,12 @@ def _tickers(args: list[str]) -> list[str]:
                 out += [t for t in re.split(r"[,\s;]+", line) if t and not t.lower() in ("ticker", "tickers", "symbol")]
         else:
             out.append(x)
-    return list(dict.fromkeys(t.upper() for t in out))
+    labels, mapping = tools.idents(list(dict.fromkeys(out)))      # a CIK or a full name gets a readable label
+    _IDMAP.update(mapping)
+    return labels
+
+
+_IDMAP: dict = {}
 
 
 # The tools' messages name the MCP server's tools; a Skill user runs these commands instead.
@@ -160,7 +165,8 @@ def _prices(spec: str) -> dict:
         t, _, v = part.partition("=")
         now_, _, then_ = v.partition(":")
         try:
-            prices[t.strip().upper()] = [float(now_), float(then_)] if then_ else [float(now_)]
+            key = t.strip().upper()
+            prices[_IDMAP.get(key, key)] = [float(now_), float(then_)] if then_ else [float(now_)]
         except ValueError:
             raise SystemExit(f'Prices must be numbers, TICKER=now:year_ago (got "{part}").')
     return prices
@@ -192,10 +198,10 @@ def main() -> int:
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx"); p.add_argument("--as-of")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
-    if isinstance(getattr(a, "tickers", None), list):      # fulltext's --tickers is a comma-separated string
-        a.tickers = _tickers(a.tickers)
     try:
         tools.configure()
+        if isinstance(getattr(a, "tickers", None), list):      # fulltext's --tickers is a comma-separated string
+            a.tickers = _tickers(a.tickers)
         if a.cmd == "pack":
             import pack
             sys.stdout.reconfigure(encoding="utf-8")
