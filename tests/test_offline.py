@@ -760,6 +760,39 @@ class RoundTwoFindings(unittest.TestCase):
         self.assertIsNone(analysis.balance_lines(bank, D)["debt"])
 
 
+class ScreenTests(unittest.TestCase):
+    """The screen lists every annual-report filer under a code, and never one of another code."""
+
+    def test_pages_until_the_total_and_drops_other_codes(self):
+        import screen
+        calls = []
+
+        def fake(url):
+            calls.append(url)
+            frm = int(url.rsplit("from=", 1)[1])
+            hit = lambda cik, name, sic, st: {"_source": {"ciks": [f"{cik:010d}"], "display_names": [f"{name}  (TKR)  (CIK {cik:010d})"],
+                                                          "sics": [sic], "biz_states": [st]}}
+            page = {0: [hit(1, "ALPHA BANCORP", "6022", "IA"), hit(2, "WORKIVA INC", "7372", "IA")],
+                    2: [hit(3, "ZEBRA BANCSHARES", "6022", "MN"), hit(1, "ALPHA BANCORP", "6022", "IA")]}.get(frm, [])
+            return {"hits": {"total": {"value": 4}, "hits": page}}
+        old = screen._get_json
+        screen._get_json = fake
+        try:
+            got = screen.annual_filers("6022")
+        finally:
+            screen._get_json = old
+        self.assertEqual([(g["cik"], g["name"], g["state"]) for g in got], [(1, "ALPHA BANCORP", "IA"), (3, "ZEBRA BANCSHARES", "MN")])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("sics=6022", calls[0])
+
+
+class PackFlags(unittest.TestCase):
+    def test_one_line_per_flag(self):
+        import pack
+        got = pack._dedupe(["OSK: D&A is only 0.6% of revenue: check it.", "OSK: D&A is only 0.5% of revenue: check it", "CAT: a note; with a semicolon."])
+        self.assertEqual(got, ["OSK: D&A is only 0.6% of revenue: check it.", "CAT: a note; with a semicolon."])
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 
