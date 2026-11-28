@@ -145,6 +145,8 @@ def income_lines(df, col) -> dict:
     if not is_num(disc):
         disc = _std(df, col, "DiscontinuedOperations", biggest=False)
     L["disc_ops"] = disc if is_num(disc) else 0.0
+    eq = _std(df, col, "EquityMethodInvestmentIncome", biggest=False)
+    L["equity_income"] = eq if is_num(eq) else 0.0      # zero when there is none, so LTM arithmetic works
     L["net_income_cont"] = L["net_income"] - L["disc_ops"] if is_num(L.get("net_income")) else None
     return L
 

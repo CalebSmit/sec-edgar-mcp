@@ -796,6 +796,10 @@ def _ytd(c: Company, years_note: list[str], as_of: str | None = None) -> str:
             continue
         cur, prior, fy0 = ytd[0], ytd[1], fy[0]
         kmap = {r["concept"]: r[fy0] for _, r in kd.iterrows()}
+        # The same line can be printed with opposite signs in the two filings: Watsco's 10-Q shows "Interest
+        # income, net" as 14.6 and its 10-K the same element as (17.3), so the LTM came out as an expense of
+        # 14.3 where it is income of about 20. The 10-K figure is turned to the 10-Q's way of printing first.
+        ksign = {r["concept"]: r.get("preferred_sign") for _, r in kd.iterrows()} if "preferred_sign" in kd.columns else {}
         rows, seen = [], set()
         for _, r in qd.iterrows():
             if r.get("abstract") or r["concept"] in seen:
@@ -806,6 +810,8 @@ def _ytd(c: Company, years_note: list[str], as_of: str | None = None) -> str:
                 continue
             ps = bool(PER_SHARE.search(str(r["concept"])))
             f_ = kmap.get(r["concept"])
+            if is_num(f_) and ksign.get(r["concept"]) in (1, -1) and r.get("preferred_sign") in (1, -1)                     and ksign[r["concept"]] != r.get("preferred_sign"):
+                f_ = -f_
             # balances and share counts are not summed ("Cash at beginning of period" had been)
             flowish = not ps and not SHARE_COUNT.search(str(r["concept"])) and not re.search(
                 r"(?i)beginning of|end of (the )?(period|year)|outstanding", str(r.get("label")))

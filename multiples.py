@@ -110,6 +110,11 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
             # Blue Bird's P/E of 6.4x rested on a $160.5M non-taxable remeasurement gain
             notes.append(f"{t}: non-operating items are {money(pre - (ebit_ - intr))} ($M) of pretax income {money(pre)}: "
                          "P/E rests on them (a gain, a remeasurement, investment income); check footnotes before using it")
+        eq, ni_ = L.get("equity_income"), L.get("net_income")
+        if is_num(eq) and is_num(ni_) and ni_ and abs(eq) > 0.25 * abs(ni_):
+            # Constellation's P/E of 15x in 2019 held Canopy's swings (a loss of 931 in one quarter)
+            notes.append(f"{t}: income (loss) from equity-method investments of {money(eq)} is large against net income of "
+                         f"{money(ni_)}: P/E rests on an investee's results, and EV holds the investment without its EBITDA")
         # acquisitions inside the LTM window: the figures are not pro forma (Fifth Third and Comerica, PSA and NSA)
         acq = analysis.acquisitions_paid(s)
         deal = [e for e in analysis.events(c, as_of=as_of) if "acquisition" in e]
