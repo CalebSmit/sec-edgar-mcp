@@ -65,6 +65,42 @@ def companies_by_sic(sic: str, max_pages: int = 10) -> list[dict]:
     return out
 
 
+def annual_filers(sic: str, months: int = 20) -> list[dict]:
+    """Every company that filed an annual report (10-K, 20-F, 40-F) under an SIC code in the last ~20 months,
+    from EDGAR full-text search with no search words: a few requests of 100 filings each.
+
+    EDGAR's browse-by-SIC page lists every filer the code ever had, alphabetically, 40 a page: for software
+    (7372) the first 400 end at the letter C, so a screen built on it returned "33 listed filers" from 3D
+    Systems to CS Disco and nothing after (a simulated analyst caught it, 2026-11-28)."""
+    from datetime import timedelta
+    start = (date.today() - timedelta(days=30 * months)).isoformat()
+    # The end date is put in the future by a number of days taken from the code. Responses to this endpoint are
+    # cached somewhere on the way by q, forms and dates but not by sics: asking for 6022 after 7372 on the same
+    # dates returned the software companies again, labelled as banks. A date range unique to the code avoids it.
+    end = (date.today() + timedelta(days=int(sic) % 2000 + 1)).isoformat()
+    out, seen, frm, total = [], set(), 0, None
+    while total is None or frm < min(total, 3000):
+        j = _get_json("https://efts.sec.gov/LATEST/search-index?q=&forms=10-K,20-F,40-F"
+                      f"&sics={sic}&dateRange=custom&startdt={start}&enddt={end}&from={frm}")
+        hits = (j.get("hits") or {})
+        total = int(((hits.get("total") or {}).get("value")) or 0)
+        rows = hits.get("hits") or []
+        for h in rows:
+            src = h.get("_source") or {}
+            if sic not in [str(x) for x in (src.get("sics") or [])]:
+                continue      # never a company of another code, whatever was served
+            for cik, name in zip(src.get("ciks") or [], src.get("display_names") or []):
+                k = int(cik)
+                if k not in seen:
+                    seen.add(k)
+                    out.append({"cik": k, "name": re.sub(r"\s*\([^()]*\)\s*$", "", re.sub(r"\s*\(CIK \d+\)\s*$", "", name)).strip(), "sic": sic,
+                                "state": ((src.get("biz_states") or [""])[0] or "")})
+        if not rows:
+            break
+        frm += len(rows)
+    return out
+
+
 def _tickers() -> dict[int, str]:
     j = _get_json("https://www.sec.gov/files/company_tickers.json")
     out = {}
@@ -88,7 +124,8 @@ def _filing_link(cik: int, accn: str | None) -> str:
 
 
 def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: float | None = None,
-               max_revenue_m: float | None = None, year: int | None = None, listed_only: bool = True, limit: int = 40) -> str:
+               max_revenue_m: float | None = None, year: int | None = None, listed_only: bool = True, limit: int = 40,
+               min_assets_m: float | None = None, max_assets_m: float | None = None, states: str | None = None) -> str:
     """Companies under one or more SIC codes (or the subject company's), with revenue and operating margin.
 
     sic: "3531" or "3523,3531"; like: a ticker whose SIC code to use; revenue bounds in USD millions;
@@ -102,9 +139,15 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
     if not codes or not all(re.fullmatch(r"\d{3,4}", s) for s in codes):
         raise UserError("Give an SIC code (e.g. 3531) or a ticker to take one from (like=CAT).")
     yr = int(year or date.today().year - 1)
-    pool = {}
+    pool, partial = {}, False
     for s in codes:
-        for co in companies_by_sic(s):
+        try:
+            found = annual_filers(s)
+        except Exception:
+            found = []
+        if not found:      # the old listing only if full-text search is unavailable, and the output says so
+            found, partial = companies_by_sic(s), True
+        for co in found:
             pool.setdefault(co["cik"], co)
     if not pool:
         raise UserError(f"No EDGAR filers under SIC {', '.join(codes)}.")
@@ -124,10 +167,24 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
         for tag in REVENUE_TAGS:
             take(tag, yr)
     opi = {cik: r for cik, r in _frame("OperatingIncomeLoss", yr).items() if cik in pool}
+    # total assets at the year end: how banks, insurers and REITs are sized (their "revenue" tag means little)
+    assets = {}
+    try:
+        ja = _get_json(f"https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY{yr}Q4I.json")
+        assets = {int(r["cik"]): r["val"] for r in ja.get("data", []) if int(r["cik"]) in pool}
+    except Exception:
+        pass
+    want_states = {x.strip().upper() for x in re.split(r"[,\s]+", states or "") if x.strip()}
     rows, skipped = [], 0
     for cik, co in pool.items():
         t = tick.get(cik, "")
         if listed_only and not t:
+            continue
+        if want_states and (co.get("state") or "").upper() not in want_states:
+            continue
+        ta = assets.get(cik)
+        if (min_assets_m is not None or max_assets_m is not None) and (
+                ta is None or (min_assets_m is not None and ta < min_assets_m * 1e6) or (max_assets_m is not None and ta > max_assets_m * 1e6)):
             continue
         r = rev.get(cik)
         v = r["val"] if r else None
@@ -137,23 +194,27 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
         if min_revenue_m is not None and v < min_revenue_m * 1e6 or max_revenue_m is not None and v > max_revenue_m * 1e6:
             continue
         o = opi.get(cik, {}).get("val")
-        rows.append((v or -1, [t or "(none)", co["name"], co["sic"], co["state"], money(v) if v is not None else "",
-                               tools.pct(o / v) if v and o is not None else "", (r or {}).get("end", ""),
-                               _filing_link(cik, (r or {}).get("accn"))]))
+        rows.append((v or ta or -1, [t or "(none)", co["name"], co["sic"], co["state"], money(v) if v is not None else "",
+                                     tools.pct(o / v) if v and o is not None else "", money(ta) if ta is not None else "",
+                                     (r or {}).get("end", ""), _filing_link(cik, (r or {}).get("accn"))]))
     rows.sort(key=lambda x: -x[0])
     shown = [r for _, r in rows[: max(1, min(int(limit or 40), 200))]]
     head = f"## Companies under SIC {', '.join(codes)}" + (f" (the code of {subject.name})" if subject else "")
     bounds = ""
     if min_revenue_m is not None or max_revenue_m is not None:
         bounds = f", revenue {money((min_revenue_m or 0) * 1e6)} to {money(max_revenue_m * 1e6) if max_revenue_m is not None else 'any'} $M"
-    out = [head, "",
+    out = [head, ""] + (["**The complete listing was not available just now, so this comes from EDGAR's alphabetical list of "
+                         "filers, which is cut off after 400 names: companies late in the alphabet may be missing. Run it again "
+                         "in a minute.**", ""] if partial else []) + [
            f"{len(rows)} {'listed ' if listed_only else ''}filers{bounds}; {len(shown)} shown, largest first. Revenue and operating "
            f"income are each company's fiscal year closest to calendar {yr}, from XBRL frames.", "",
-           md_table(["Ticker", "Company", "SIC", "State", f"Revenue CY{yr} ($M)", "Operating margin", "Period end", "Filing"], shown), "",
+           md_table(["Ticker", "Company", "SIC", "State", f"Revenue CY{yr} ($M)", "Operating margin", f"Total assets ($M, end {yr})",
+                     "Period end", "Filing"], shown), "",
+           (f"{len(rows) - len(shown)} more not shown: raise --limit or narrow the revenue or asset range.\n" if len(rows) > len(shown) else "") +
            "_A starting list, not a comp set: SIC codes are assigned by the filer and coarse. Read each business description "
            "(profile) before keeping a name. Blank revenue: the company did not tag revenue for that year under the common "
            "tags (banks, insurers and REITs use others), or files in IFRS."
            + (f" {skipped} filers without a revenue figure were left out by the revenue bounds." if skipped else "") + "_",
-           "", "---", "**Source:** SEC EDGAR company browse by SIC code (www.sec.gov/cgi-bin/browse-edgar), the SEC ticker file, "
+           "", "---", "**Source:** every company that filed an annual report under the code in the last 20 months (EDGAR full-text search), the SEC ticker file, "
            f"and XBRL frames (data.sec.gov/api/xbrl/frames, CY{yr}), retrieved {date.today().isoformat()}."]
     return "\n".join(out)

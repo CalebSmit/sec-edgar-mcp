@@ -195,7 +195,7 @@ def main() -> int:
     p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
     p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12); p.add_argument("--as-of")
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
-    p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40)
+    p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40); p.add_argument("--min-assets", type=float); p.add_argument("--max-assets", type=float); p.add_argument("--state", default="")
     p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx"); p.add_argument("--as-of")
     p = sub.add_parser("owners"); p.add_argument("ticker"); p.add_argument("--days", type=int, default=365); p.add_argument("--max-filings", type=int, default=80)
     p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
@@ -249,7 +249,7 @@ def main() -> int:
             "fulltext": lambda: __import__("research").search_edgar(a.query, [t for t in a.tickers.split(",") if t] or None,
                                                                     [x for x in a.forms.split(",") if x] or None, a.start, a.end, a.limit),
             "peers": lambda: tools.compare_gpc_peers(a.tickers),
-            "screen": lambda: __import__("screen").find_peers(a.sic, a.like, a.min_revenue, a.max_revenue, a.year, True, a.limit),
+            "screen": lambda: __import__("screen").find_peers(a.sic, a.like, a.min_revenue, a.max_revenue, a.year, True, a.limit, a.min_assets, a.max_assets, a.state),
             "owners": lambda: __import__("owners").ownership(a.ticker, a.days, a.max_filings),
             "quarters": lambda: __import__("quarters").many(a.tickers, a.n, a.as_of),
             "changes": lambda: __import__("changes").compare(a.ticker, a.section, a.form, a.which, a.max),
