@@ -61,3 +61,47 @@ cash (Aon $13.3B, Watsco $200M), intangibles amortization left out of D&A (Brown
 net-interest coverage, the EV lines not printed, duplicate flags, old filings not found by date, `financials` and
 `filings` at a valuation date, misspelt names, and the instructions for prices, private subjects and what filings
 cannot answer.
+
+## E5: a proxy made to fail seven ways (12:50-13:15)
+
+**Question.** With a hundred people behind shared addresses, what does a colleague see when the SEC throttles, a
+domain is blocked, or sec.gov is slow?
+
+**Method.** `lab/fault_test.sh`: the clean container and TLS-intercepting proxy of the sandbox test, with a proxy
+script answering sec.gov with the SEC's 403 throttle page, a 403 from the egress policy, 429 with Retry-After, 500,
+the block page under status 200, a 25-second stall, and one request in three failing. Four commands per mode.
+
+**Numbers.** 28 runs: no traceback, no figure built from a bad response, in either run.
+
+**What changed.** A 500 was reported as a blocked domain (the library's hint text contains "403"); the block page
+under status 200 surfaced as "JSONDecodeError"; a comp-set command printed raw errors per company and exited 0 with
+an empty table; one 429 failed a command outright. Now each cause has one message (`tools.explain_error`), a
+command with nothing to show exits non-zero, a 429 is waited out up to three times, and `doctor` recognises the
+block page and a 429.
+
+## E6b: Python versions (13:10-13:20)
+
+`lab/pyver_test.sh`. edgartools 6.4.0 needs Python 3.11: on 3.10 the pinned install fails and every command said
+"Missing package". 3.11 and 3.13 pass. On 3.10 the unpinned install brings 5.62.1, with which the six commands
+tried gave the same figures; SKILL.md's install line now falls back to it.
+
+## E8b: three more simulated coworkers (13:00-13:25)
+
+Software small caps; a 2016 estate-tax date with restaurant chains since taken over; REITs, community banks,
+utilities and a one-paragraph question. Findings 40-70 in `lab/BACKLOG.md`. Fixed: a 16-week first quarter (Jack
+in the Box dropped from the set), co-registrants' shares added to the parent's (Alliant +10%, MGE Energy +46%),
+deposits listed as a bank's debt, no EBITDA without an operating income or pretax line (CubeSmart), capitalized
+software left out of free cash flow (Procore 355 against 285), capital leases in some companies' debt and not
+others, flags about an old year or the wrong event, a stale 2022 filing priced today, the screen cut off at the
+letter C (now every annual-report filer under the code, with total assets and a state filter), bank ROA and
+efficiency ratio, statistics without 500x multiples, live debt / EBITDA in the workbook.
+
+One thing found on the way: EDGAR's full-text search endpoint is cached somewhere by search words, forms and
+dates but not by SIC code, so two SIC queries on the same dates returned the same companies. `screen` gives each
+code its own date range and drops any hit whose SIC is not the one asked for.
+
+## E2, complete
+
+Forty companies at five dates, 200 runs: 2012: 38 clean; 2015: 39; 2018: 40; 2020: 40; 2022: 40. Where
+companyfacts (limited to what was filed by the date) had a figure: revenue 348 of 382, operating income 242 of 260,
+net income 321 of 333. The differences are the year-earlier column (as first filed here, as later recast there).
