@@ -236,7 +236,7 @@ def main() -> int:
             sys.stdout.reconfigure(encoding="utf-8")
             print(_cli(out))
             return 0
-        out = {
+        out = tools.patiently({
             "search": lambda: tools.search_company(a.query),
             "profile": lambda: tools.get_gpc_business_profile(a.ticker, a.max_chars, a.risk_offset),
             "financials": lambda: tools.get_financial_statements(a.ticker, a.years, a.as_of),
@@ -255,7 +255,7 @@ def main() -> int:
             "changes": lambda: __import__("changes").compare(a.ticker, a.section, a.form, a.which, a.max),
             "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit, a.before),
             "section": lambda: tools.get_filing_section(a.ticker, a.item, a.form, a.offset, a.max_chars),
-        }[a.cmd]()
+        }[a.cmd])
     except tools.UserError as e:
         print(_cli(f"Not found: {e}"))
         return 2

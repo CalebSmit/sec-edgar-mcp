@@ -656,6 +656,30 @@ class ErrorMessages(unittest.TestCase):
             self.assertIn("web page instead of data", ex(e))
 
 
+class Patience(unittest.TestCase):
+    """One "too many requests" from the SEC is waited out, not reported as a failure."""
+
+    def test_retries_a_429_then_succeeds(self):
+        import time
+        calls, old = [], time.sleep
+        time.sleep = lambda s_: calls.append(s_)
+
+        class TooManyRequestsError(Exception):
+            retry_after = 2
+
+        def flaky():
+            if len(calls) < 2:
+                raise TooManyRequestsError("HTTP 429")
+            return "ok"
+        try:
+            self.assertEqual(tools.patiently(flaky), "ok")
+            self.assertEqual(calls, [2.0, 4.0])
+            with self.assertRaises(ValueError):          # anything else is not retried
+                tools.patiently(lambda: (_ for _ in ()).throw(ValueError("x")))
+        finally:
+            time.sleep = old
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 

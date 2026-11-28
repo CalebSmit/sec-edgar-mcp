@@ -72,6 +72,29 @@ EGRESS = ("a Claude.ai Owner must allow www.sec.gov, data.sec.gov and efts.sec.g
           "Capabilities > Code execution > network egress")
 
 
+def throttled(e: Exception) -> float:
+    """Seconds to wait if this is the SEC asking us to slow down (HTTP 429), else 0. The library raises on the
+    first 429; with a hundred people behind a few addresses one is common and passes in seconds."""
+    if "TooManyRequests" in type(e).__name__ or re.search(r"\bHTTP 429\b|Too Many Requests", str(e)):
+        ra = getattr(e, "retry_after", None)
+        return float(min(max(ra if isinstance(ra, (int, float)) and ra > 0 else 4, 2), 20))
+    return 0.0
+
+
+def patiently(fn, tries: int = 3):
+    """Run fn; when the SEC says slow down, wait as long as it asks (2 to 20 s) and try again, up to `tries`.
+    Work already done is on disk, so a second try only fetches what the first did not."""
+    import time
+    for attempt in range(tries):
+        try:
+            return fn()
+        except Exception as e:
+            wait = throttled(e)
+            if not wait or attempt == tries - 1:
+                raise
+            time.sleep(wait * (attempt + 1))
+
+
 def explain_error(e: Exception) -> str:
     """What went wrong, in words a colleague can act on. One place, so a comp-set command says the same thing
     per company as a single command does. Written against a proxy made to fail seven ways (lab/fault_test.sh):

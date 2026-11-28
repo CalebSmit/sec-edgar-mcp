@@ -130,22 +130,28 @@ $CMD run --rm $BLOCK -v "$WORK:/work" -w /work --memory 4g \
     "
 echo
 echo "######## requests to sec.gov between each command's markers"
-$CMD logs edgar-mitm 2>&1 | python3 -c "
-import re, sys, collections
+$CMD logs edgar-mitm > "$WORK/proxy.log" 2>&1 || true
+cat > "$WORK/count.py" <<'EOF'
+import collections, re
 cur, counts, urls = None, collections.OrderedDict(), collections.defaultdict(collections.Counter)
-for line in sys.stdin:
-    m = re.search(r'marker\.invalid/(BEGIN|END)-(\S+)', line)
+for line in open("/work/proxy.log", encoding="utf-8", errors="replace"):
+    m = re.search(r"marker\.invalid/(BEGIN|END)-(\S+)", line)
     if m:
-        cur = m.group(2) if m.group(1) == 'BEGIN' else None
-        if cur: counts[cur] = 0
+        cur = m.group(2) if m.group(1) == "BEGIN" else None
+        if cur:
+            counts[cur] = 0
         continue
-    m = re.search(r'GET (https://\S*sec\.gov\S*)', line)
+    m = re.search(r"GET (https?://\S*sec\.gov\S*)", line)
     if m and cur:
         counts[cur] += 1
-        urls[cur][re.sub(r'\d{6,}', 'N', m.group(1))[:90]] += 1
+        urls[cur][m.group(1)[:120]] += 1
 for k, v in counts.items():
     dup = sum(c - 1 for c in urls[k].values() if c > 1)
-    print(f'{k:40} {v:4} requests, {dup} repeats of the same URL pattern')
-" 2>/dev/null || $CMD logs edgar-mitm 2>&1 | grep -c "sec.gov" || true
+    print(f"{k:40} {v:4} requests, {dup} to a URL already fetched in the same command")
+if not counts:
+    print("no markers found; sample of the log:")
+    print("".join(open("/work/proxy.log", encoding="utf-8", errors="replace").readlines()[:8]))
+EOF
+$CMD run --rm -v "$WORK:/work" docker.io/library/python:3.12-slim python /work/count.py
 $CMD rm -f edgar-mitm >/dev/null
 rm -rf "$WORK"

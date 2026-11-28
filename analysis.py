@@ -1467,7 +1467,7 @@ def _run_all(tickers, fn):
         raise UserError("Give at least one ticker.")
     results, failed = {}, []
     with cf.ThreadPoolExecutor(max_workers=4) as ex:   # the SEC rate limit is shared; parsing is the slow part
-        futs = {ex.submit(fn, t): t for t in ts}
+        futs = {ex.submit(tools.patiently, lambda t=t: fn(t)): t for t in ts}
         for fut in cf.as_completed(futs):
             t = futs[fut]
             try:
