@@ -90,3 +90,22 @@ From the third round-two coworker (REITs, banks, utilities, one quick question):
 68. filings with no --form lists only 10-Ks.
 69. footnotes "FFO" matches "affordable".
 70. The pack path names search_company (an MCP tool) in a message.
+
+# Status at 13:45 on 2026-11-28
+
+Fixed, each with a test or an eval question: 1-5, 7, 9-17 (17 partly: headings filtered, quotes still pick some
+boilerplate), 18-23, 25-31, 40-42, 44, 46-57, 60-70.
+
+Open, and why:
+- 6: `financials` LTM aligns signs where the two filings mark the line differently; where both mark it the same
+  and print opposite signs (Xcel's debt repayments) it still adds them. Rare; the footnote says to check.
+- 8: Caterpillar's noncontrolling interest of -1 is what its balance sheet shows.
+- 24: 8-K item 1.01 is labelled by its item, not its content. One after the latest report is now flagged with its
+  accession number; reading every 8-K to label it would cost a request each.
+- 43: convertible notes are at carrying value (the balance sheet's), not face. SKILL.md says so.
+- 45: a Form 4 "purchase" with no price is now left out of the dollar totals and footnoted, not reclassified.
+- Not built: adjusted EBITDA, diluted shares, EBITDAR or lease-adjusted leverage, implied cap rates, NIM, deal
+  multiples as an output, a one-time-items table by period. Each needs judgment or data the statements do not
+  tag; the instructions say where the inputs are and that the arithmetic is the analyst's.
+- Workbook formulas carry no cached values (the library that writes them cannot calculate): a previewer that
+  does not recalculate shows blank multiples. The Markdown answer carries the same table.
