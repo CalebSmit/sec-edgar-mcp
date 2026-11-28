@@ -78,6 +78,14 @@ def orientation(df, col) -> float:
 def income_lines(df, col) -> dict:
     L = _income_lines(df, col)
     _pretax_fallback(L, df, col)
+    if not is_num(L.get("interest")):
+        # interest expense under a company's own concept (TotalEnergies' tot_InterestExpenseNetOfHedgeIneffectiveness):
+        # without it a filer with no operating income line had no EBIT at all
+        for _, r in df.iterrows():
+            name = str(r["concept"]).split("_")[-1]
+            if name.startswith("InterestExpense") and is_num(r.get(col)):
+                L["interest"] = abs(r.get(col))
+                break
     if not is_num(L.get("revenue")):
         # Novartis shows net sales and other revenues with no total and no standard mapping: gross profit +
         # cost of sales is the total (42,975 + 13,699 = 56,674 = 54,532 + 2,142)
