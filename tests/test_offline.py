@@ -510,6 +510,7 @@ class BuiltEbitTests(unittest.TestCase):
         self.assertEqual(n("Interest income, net", 20.0, 100.0, 120.0), -20.0)                           # net income, by arithmetic
         self.assertEqual(n("Interest expense, net", -36.8, None, 238.7), 36.8)                           # no operating income: caption
         self.assertEqual(n("Interest income (expense), net", -62.9, None, 342.2), 62.9)
+        self.assertEqual(n("Interest expense", 164.7, 2409.5, 2820.5), 164.7)                           # Constellation: pretax above operating income
 
     def test_captions_decide_the_sign(self):
         import analysis

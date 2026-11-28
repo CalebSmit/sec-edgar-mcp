@@ -192,9 +192,16 @@ def _net_interest(label: str, v: float, op, pretax) -> float:
     (Expense), Nonoperating, Net" as +94, and both are expenses. Where operating and pretax income are both
     on the statement the arithmetic decides (pretax = operating income - net interest expense, nearly);
     otherwise the caption."""
-    if is_num(op) and is_num(pretax) and v:
-        return abs(v) if abs((op - abs(v)) - pretax) <= abs((op + abs(v)) - pretax) else -abs(v)
     lab = label.lower()
+    i_, e_ = lab.find("income"), lab.find("expense")
+    if e_ >= 0 and i_ < 0:
+        return abs(v)            # "Interest expense, net": an expense whatever sign it is printed with
+    if is_num(op) and is_num(pretax) and v:
+        # only when it settles it: Constellation's pretax income was above its operating income because of
+        # an investee's gains, and the arithmetic alone called its interest expense income
+        as_exp, as_inc = abs((op - abs(v)) - pretax), abs((op + abs(v)) - pretax)
+        if min(as_exp, as_inc) <= 0.5 * abs(v):
+            return abs(v) if as_exp <= as_inc else -abs(v)
     if re.search(r"\((income|gain)s?\)", lab):
         return v
     if re.search(r"\((expense|loss)(es)?\)", lab):

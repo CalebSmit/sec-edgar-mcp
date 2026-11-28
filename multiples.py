@@ -105,7 +105,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
             rec[m] = x
             if x is not None:
                 vals[m].append(x)
-        pre, ebit_, intr = L.get("pretax"), L.get("ebit"), L.get("interest") or 0
+        pre, ebit_, intr = L.get("pretax"), L.get("ebit"), L.get("interest_eff") or L.get("interest") or 0
         if is_num(pre) and is_num(ebit_) and pre > 0 and abs(pre - (ebit_ - intr)) > 0.25 * pre:
             # Blue Bird's P/E of 6.4x rested on a $160.5M non-taxable remeasurement gain
             notes.append(f"{t}: non-operating items are {money(pre - (ebit_ - intr))} ($M) of pretax income {money(pre)}: "
