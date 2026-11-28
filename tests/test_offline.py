@@ -219,6 +219,10 @@ class Bridge(unittest.TestCase):
         self.assertEqual(debt([("us-gaap_OtherShortTermBorrowings", "Other short-term debt", "ShortTermDebt", [300.0]),
                                ("us-gaap_ShortTermBorrowings", "Total Short-term Debt", "ShortTermDebt", [1300.0]),
                                ("us-gaap_LongTermDebtNoncurrent", "Long-term debt", "LongTermDebt", [40000.0])]), 41300.0)
+        # Diageo: liabilities printed as negative numbers; debt is an amount, and the unmapped current line counts
+        self.assertEqual(debt([("ifrs-full_CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings", "Borrowings and bank overdrafts", None, [-2449.0]),
+                               ("ifrs-full_LongtermBorrowings", "Borrowings", "LongTermDebt", [-19062.0]),
+                               ("ifrs-full_Liabilities", "Total liabilities", "Liabilities", [-30000.0])]), 21511.0)
 
     def test_other_items_names_a_charge_that_is_gone_and_reconciles(self):
         prev = {"between": {"x_Impairment": ("Impairment charges", 370e6), "x_Eng": ("Engineering", 460e6)},

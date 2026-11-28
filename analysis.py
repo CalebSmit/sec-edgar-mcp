@@ -227,12 +227,18 @@ def balance_lines(df, col) -> dict:
     # when it is the long-term line, the current portion is not added again.
     lt_total = any(str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt" for _, r in df.iterrows())
     debt, dl = total(("ShortTermDebt", "LongTermDebt") if lt_total else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"))
+    # UK-style balance sheets print liabilities as negative numbers (Diageo, AstraZeneca): debt read as -19,062
+    # and EV subtracted it. Liability lines are taken as amounts.
+    liab_neg = any(r.get("standard_concept") in ("Liabilities", "CurrentLiabilitiesTotal", "NonCurrentLiabilitiesTotal")
+                   and is_num(r.get(col)) and r.get(col) < 0 for _, r in df.iterrows())
+    if is_num(debt) and liab_neg:
+        debt = abs(debt)
     if not lt_total:
         # Debt lines the standard mapping leaves out, added to those it found: Aebi Schmidt's term loans
         # ($488M) are its own concept, aebi_LongTermDebtExcludingCurrentMaturitiesAndLoansPayable, and only
         # its current portion and shareholder loans ($101M) were counted, understating EV by about $490M.
         extra = [(r.get(col), str(r.get("label"))) for _, r in df.iterrows()
-                 if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and r.get(col) > 0
+                 if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and (r.get(col) > 0 or liab_neg)
                  and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
                                r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
                  and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other|floorplan|floor_plan|assets", str(r["concept"]))
@@ -246,7 +252,7 @@ def balance_lines(df, col) -> dict:
                  and not str(r.get("label", "")).lower().startswith("total")]
         # (FedEx's "Total other long-term liabilities" was taken for debt and doubled its debt to $50.8B)
         if extra:
-            debt = (debt or 0) + sum(v for v, _ in extra)
+            debt = (debt or 0) + sum(abs(v) for v, _ in extra)
             dl = dl + [lab + " (not a standard debt concept: check)" for _, lab in extra]
     cash, cl = total(("CashAndMarketableSecurities",))
     if cash is None:
@@ -256,10 +262,11 @@ def balance_lines(df, col) -> dict:
         bor = [x for x in rows if re.search(r"_(Current|Noncurrent|Shortterm|Longterm)?Borrowings$|_CurrentPortionOfLongtermBorrowings$", str(x[0]))]
         fin = [x for x in rows if re.search(r"_(Current|Noncurrent)FinancialLiabilities$", str(x[0]))]
         if not bor and not fin:      # Novartis: "Financial debts" under OtherNoncurrentFinancialLiabilities
-            fin = [x for x in rows if re.search(r"(?i)financial debt|borrowings|bonds payable|loans payable", x[2])]
+            fin = [x for x in rows if re.search(r"(?i)financial debt|borrowings|bonds payable|loans payable|interest[- ]bearing", x[2])]
+            # (BHP: "Interest bearing liabilities")
         pick_ = bor or fin
         if pick_:
-            debt = sum(v for _, v, _ in pick_)
+            debt = abs(sum(v for _, v, _ in pick_)) if liab_neg else sum(v for _, v, _ in pick_)
             dl = [lab + (" (IFRS financial liabilities: may include leases and derivatives)" if not bor else "") for _, _, lab in pick_]
     if debt is None:
         # US GAAP lines the standard mapping leaves unmapped. CNH shows one "Debt" line tagged
@@ -273,6 +280,8 @@ def balance_lines(df, col) -> dict:
             if parts:
                 debt, dl = sum(rows[k][0] for k in parts), [rows[k][1] for k in parts]
     nci, nl = total(("MinorityInterestBalance", "TemporaryAndMezzanineFinancing"))
+    if is_num(nci) and liab_neg and nci < 0:
+        nci = abs(nci)
     pref, pl = total(("PreferredStock",))
     equity = next((v for v in (_std(df, col, k, biggest=False) for k in ("AllEquityBalance", "AllEquityBalanceIncludingMinorityInterest"))
                    if is_num(v)), None)
@@ -327,7 +336,7 @@ _ST_LOCK = threading.Lock()
 
 # The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
 # on one comp set) skips the download and parse. Bump the version when what is extracted changes.
-STATEMENTS_VERSION = 5
+STATEMENTS_VERSION = 6
 
 
 def _disk(key: str):
@@ -385,7 +394,12 @@ def _extract(f) -> dict:
         if xb is None:
             raise UserError(f"The {f.form} filed {f.filing_date} has no XBRL financial data.")
         fin = Financials(xb)
-        out = {"inc": _frame(fin.income_statement()), "cf": _frame(fin.cash_flow_statement()), "bs": _frame(fin.balance_sheet())}
+        sts = {"inc": fin.income_statement(), "cf": fin.cash_flow_statement(), "bs": fin.balance_sheet()}
+        missing = [{"inc": "income statement", "cf": "cash flow statement", "bs": "balance sheet"}[k] for k, v in sts.items() if v is None]
+        if missing:
+            raise UserError(f"The {f.form} filed {f.filing_date} has no {' or '.join(missing)} in its XBRL, so it cannot be used "
+                            "(an amendment or a short-form filing).")
+        out = {k: _frame(v) for k, v in sts.items()}
         out["shares"], out["shares_date"] = cover_shares(xb)
         out["classes"] = share_classes(xb)
         out["currency"] = tools.currency_of(xb)
