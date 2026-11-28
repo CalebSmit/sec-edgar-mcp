@@ -53,6 +53,9 @@ def run_one(q, cli, timeout):
     for m in must:
         if not re.search(m, out, re.I):
             problems.append(f"missing /{m}/")
+    for m in (q[4] if len(q) > 4 else []):
+        if re.search(m, out, re.I):
+            problems.append(f"must not contain /{m}/")
     if len(out) > 40000:
         problems.append(f"too long ({len(out):,} chars)")
     return {"id": qid, "q": question, "secs": secs, "chars": len(out), "blanks": blanks(out),
