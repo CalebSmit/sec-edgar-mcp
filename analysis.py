@@ -604,6 +604,8 @@ def snapshot(c, f, all_filings) -> dict:
 
 
 def an(word: str) -> str:
+    if word == "bank":   # SIC 60-62 also holds lenders, broker-dealers and commodity trusts: "is a bank" was wrong for them
+        return "a bank, lender or other balance-sheet financial company"
     return ("an " if word[:1].lower() in "aeiou" else "a ") + word
 
 
@@ -635,13 +637,43 @@ def financial_kind(c) -> str:
         sic = int(str(c.sic or "0")[:4])
     except ValueError:
         return ""
-    if 6000 <= sic <= 6299:
+    if 6200 <= sic <= 6299:
+        # Brokers, advisers and asset managers. Goldman and Schwab fund a balance sheet like a bank; Houlihan
+        # Lokey, T. Rowe Price and LPL are service firms valued on EBITDA, and a random sample (2026-11-28)
+        # showed the SIC code alone refusing them. The newest annual report decides.
+        return "bank" if _balance_sheet_heavy(c) else ""
+    if 6000 <= sic <= 6199:
         return "bank"
     # 6324 is managed care (UnitedHealth, Elevance, Cigna): priced on EBITDA and earnings like an operating company
     # 6411 is agents and brokers (Gallagher, Brown & Brown, Aon), priced on EBITDA like any service business
     if 6311 <= sic <= 6399 and sic != 6324:
         return "insurer"
     return ""
+
+
+_HEAVY: dict = {}
+
+
+def _balance_sheet_heavy(c) -> bool:
+    """True when total assets exceed ten times revenue or interest expense exceeds 8% of revenue in the newest
+    annual report (Goldman 34x, Schwab 24x, Raymond James 13% interest; T. Rowe 2x and 0%). Unknown counts as
+    heavy: refusing EBITDA is the safe mistake."""
+    key = int(c.cik)
+    if key not in _HEAVY:
+        heavy = True
+        try:
+            annual = [f for f in _forms(c, forms=("10-K", "20-F", "40-F"))][:1]
+            if annual:
+                st = statements(annual[0])
+                icol, bcol = _col(st["inc"], "FY")[0], [x for x in st["bs"].columns if tools.PERIOD_COL.match(str(x))][0]
+                L = income_lines(st["inc"], icol)
+                rev, assets, interest = L.get("revenue"), _std(st["bs"], bcol, "Assets"), L.get("interest")
+                if is_num(rev) and rev > 0 and is_num(assets):
+                    heavy = assets > 10 * rev or (is_num(interest) and abs(interest) > 0.08 * rev)
+        except Exception:
+            heavy = True
+        _HEAVY[key] = heavy
+    return _HEAVY[key]
 
 
 FIN_ADVICE = {"bank": "use price / tangible book, P/E, ROE and ROA, the efficiency ratio and pre-provision net revenue instead "
@@ -659,7 +691,9 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
                         + FIN_ADVICE[kind] + ".")
     fl = _forms(c, as_of=as_of)
     if not fl:
-        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR" + (f" filed by {as_of}." if as_of else "."))
+        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR" + (f" filed by {as_of}." if as_of else
+                        ": it does not file financial reports with the SEC (many foreign companies whose shares trade "
+                        "over the counter in the US do not), so its figures must come from its own annual report."))
     latest = fl[0]
     end = datetime.fromisoformat(str(tools.period(latest))[:10])
     target = end - timedelta(days=365)

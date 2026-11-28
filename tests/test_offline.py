@@ -392,7 +392,7 @@ class Multiples(unittest.TestCase):
         self.assertAlmostEqual(multiples._q(v, 0.5), 11.0)
         self.assertAlmostEqual(multiples._q(v, 0.25), 9.15)
         self.assertEqual(multiples._q([7.0], 0.75), 7.0)
-        self.assertEqual((analysis.an("insurer"), analysis.an("bank")), ("an insurer", "a bank"))
+        self.assertEqual((analysis.an("insurer"), analysis.an("bank")), ("an insurer", "a bank, lender or other balance-sheet financial company"))
 
 
 import quarters  # noqa: E402
@@ -455,6 +455,37 @@ class Screen(unittest.TestCase):
             screen._get_text = old
         self.assertEqual(got, [{"cik": 18230, "name": "CATERPILLAR INC", "state": "TX", "sic": "3531"}])
 
+
+class FinancialKindTests(unittest.TestCase):
+    """Brokers and asset managers (SIC 62xx) are judged by their balance sheet, not the code alone."""
+
+    class C:
+        def __init__(self, cik, sic):
+            self.cik, self.sic, self.name = cik, sic, "X"
+
+    def kind(self, cik, sic, rev, assets, interest):
+        import analysis
+        inc = pd.DataFrame([{"label": "Revenue", "standard_concept": "Revenue", "concept": "us-gaap_Revenues", "2025-12-31 (FY)": rev},
+                            {"label": "Interest expense", "standard_concept": "InterestExpense", "concept": "us-gaap_InterestExpense",
+                             "2025-12-31 (FY)": interest}])
+        bs = pd.DataFrame([{"label": "Total assets", "standard_concept": "Assets", "concept": "us-gaap_Assets", "2025-12-31": assets}])
+        old = analysis._forms, analysis.statements
+        analysis._forms = lambda c, forms=None, as_of=None: ["f"]
+        analysis.statements = lambda f: {"inc": inc, "bs": bs, "cf": bs}
+        try:
+            return analysis.financial_kind(self.C(cik, sic))
+        finally:
+            analysis._forms, analysis.statements = old
+
+    def test_advisory_firm_is_an_operating_company(self):
+        self.assertEqual(self.kind(900001, "6282", 2600.0, 4300.0, 0.0), "")       # Houlihan Lokey's shape
+
+    def test_broker_with_a_funded_balance_sheet_is_not(self):
+        self.assertEqual(self.kind(900002, "6211", 23900.0, 491000.0, 3750.0), "bank")   # Schwab's shape
+        self.assertEqual(self.kind(900003, "6211", 17500.0, 94400.0, 1750.0), "bank")    # Raymond James: interest 10% of revenue
+
+    def test_a_bank_is_never_asked(self):
+        self.assertEqual(self.kind(900004, "6021", 100.0, 100.0, 0.0), "bank")
 
 if __name__ == "__main__":
     unittest.main()
