@@ -21,6 +21,7 @@ import time
 from mitmproxy import http
 
 N = {"n": 0}
+COUNT = {"tag": None, "n": 0, "urls": {}}
 SEC_PAGE = (b"<html><head><title>SEC.gov | Request Rate Threshold Exceeded</title></head><body><h1>Your Request Originated "
             b"from an Undeclared Automated Tool</h1><p>Please declare your traffic by updating your user agent. SEC.gov</p></body></html>")
 
@@ -28,8 +29,20 @@ SEC_PAGE = (b"<html><head><title>SEC.gov | Request Rate Threshold Exceeded</titl
 def request(flow: http.HTTPFlow) -> None:
     host = flow.request.pretty_host
     if host == "marker.invalid":
+        # E4: count the requests each command makes, between its BEGIN and END markers
+        kind, _, tag = flow.request.path.strip("/").partition("-")
+        if kind == "BEGIN":
+            COUNT.update(tag=tag, n=0, urls={})
+        elif kind == "END" and COUNT.get("tag"):
+            dup = sum(c - 1 for c in COUNT["urls"].values() if c > 1)
+            with open("/faults/counts.txt", "a") as fh:
+                fh.write(f"{COUNT['tag']:40} {COUNT['n']:4} requests, {dup} to a URL already fetched in the same command" + chr(10))
+            COUNT["tag"] = None
         flow.response = http.Response.make(200, b"ok")
         return
+    if "sec.gov" in host and COUNT.get("tag"):
+        COUNT["n"] += 1
+        COUNT["urls"][flow.request.pretty_url[:160]] = COUNT["urls"].get(flow.request.pretty_url[:160], 0) + 1
     try:
         mode = open("/faults/mode").read().strip()
     except OSError:
@@ -130,28 +143,6 @@ $CMD run --rm $BLOCK -v "$WORK:/work" -w /work --memory 4g \
     "
 echo
 echo "######## requests to sec.gov between each command's markers"
-$CMD logs edgar-mitm > "$WORK/proxy.log" 2>&1 || true
-cat > "$WORK/count.py" <<'EOF'
-import collections, re
-cur, counts, urls = None, collections.OrderedDict(), collections.defaultdict(collections.Counter)
-for line in open("/work/proxy.log", encoding="utf-8", errors="replace"):
-    m = re.search(r"marker\.invalid/(BEGIN|END)-(\S+)", line)
-    if m:
-        cur = m.group(2) if m.group(1) == "BEGIN" else None
-        if cur:
-            counts[cur] = 0
-        continue
-    m = re.search(r"GET (https?://\S*sec\.gov\S*)", line)
-    if m and cur:
-        counts[cur] += 1
-        urls[cur][m.group(1)[:120]] += 1
-for k, v in counts.items():
-    dup = sum(c - 1 for c in urls[k].values() if c > 1)
-    print(f"{k:40} {v:4} requests, {dup} to a URL already fetched in the same command")
-if not counts:
-    print("no markers found; sample of the log:")
-    print("".join(open("/work/proxy.log", encoding="utf-8", errors="replace").readlines()[:8]))
-EOF
-$CMD run --rm -v "$WORK:/work" docker.io/library/python:3.12-slim python /work/count.py
+cat "$WORK/faults/counts.txt" 2>/dev/null || echo "no counts recorded"
 $CMD rm -f edgar-mitm >/dev/null
 rm -rf "$WORK"
