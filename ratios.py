@@ -201,6 +201,9 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
             cur = flow_lines(st["inc"], st["cf"], qi[0], qc[0])
             pri = flow_lines(st["inc"], st["cf"], pi, pc)
             L = {k: fy[k] + cur.get(k) - pri.get(k) if all(is_num(v) for v in (fy[k], cur.get(k), pri.get(k))) else None for k in fy}
+            ni = analysis.common_ltm(analysis.NET_INCOME_CONCEPTS, (kst["inc"], ki[0]), (st["inc"], qi[0]), (st["inc"], pi))
+            if ni is not None:
+                L["net_income"] = ni
             bcol = _inst_cols(st["bs"])[0]
             cols.insert(0, (f"LTM {str(tools.period(q))[:10]}", compute(L, stock_lines(st["bs"], bcol))))
             used.insert(0, q)

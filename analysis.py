@@ -112,6 +112,20 @@ def _income_lines(df, col) -> dict:
             "net_income": net_income(df, col)}
 
 
+NET_INCOME_CONCEPTS = ("NetIncomeLossAvailableToCommonStockholdersBasic", "NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent")
+
+
+def common_ltm(concepts, fy, cur, pri):
+    """FY + current YTD - prior YTD on one concept present in all three columns. Picking the concept in each
+    column separately mixed lines: a 10-K tagging income available to common and a 10-Q only net income gave
+    Sun Communities an LTM of the wrong sign."""
+    for name in concepts:
+        vals = [_concept(df, col, name) for df, col in (fy, cur, pri)]
+        if all(is_num(v) for v in vals):
+            return vals[0] + vals[1] - vals[2]
+    return None
+
+
 def net_income(df, col):
     """Net income to the parent's shareholders. The exact concept first: Intuit's pretax line is tagged
     IncomeLossAttributableToParent, which maps to the same standard concept as net income, and taking the
@@ -494,6 +508,10 @@ def snapshot(c, f, all_filings) -> dict:
             a, b, x = fy_i[key], cur_i[key], pri_i[key]
             lines[key] = a + b - x if all(is_num(v) for v in (a, b, x)) else None
         kcol = _col(kinc, "FY")[0]
+        ni = common_ltm(NET_INCOME_CONCEPTS, (kinc, kcol), (inc, qi[0]), (pinc, pi_col))
+        if ni is not None:
+            lines["net_income"] = ni
+            lines["net_income_cont"] = ni - (lines.get("disc_ops") or 0)
         kmap = {r["concept"]: r.get(kcol) for _, r in kinc.iterrows()}
         is_rows = []
         pmap = {r["concept"]: r.get(pi_col) for _, r in pinc.iterrows()}
