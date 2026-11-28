@@ -410,7 +410,11 @@ def search_edgar(query: str, tickers: list[str] | None = None, forms: list[str] 
     if forms:
         params["forms"] = ",".join(x.upper() for x in forms)
     if start_date or end_date:
-        params.update({"dateRange": "custom", "startdt": start_date or "2001-01-01", "enddt": end_date or date.today().isoformat()})
+        # "today" in US Eastern time, EDGAR's clock: a sandbox on UTC is already on tomorrow in the evening, so the
+        # default end date said so; EDGAR accepts it either way, but the output's date range should be EDGAR's
+        from datetime import datetime, timedelta, timezone
+        today_et = (datetime.now(timezone.utc) - timedelta(hours=5)).date().isoformat()
+        params.update({"dateRange": "custom", "startdt": start_date or "2001-01-01", "enddt": min(end_date or today_et, today_et)})
     url = "https://efts.sec.gov/LATEST/search-index?" + urllib.parse.urlencode(params)
     d = download_json(url)
     hits = (d.get("hits") or {}).get("hits") or []
