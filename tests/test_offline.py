@@ -483,6 +483,21 @@ class BuiltEbitTests(unittest.TestCase):
         self.assertAlmostEqual(ebit, 1212.6 - 903.4 - 112.2, places=1)      # 197.0: what an analyst would compute
         self.assertIn("other non-operating", note)
 
+    def test_every_non_operating_line_comes_out_of_built_ebit(self):
+        import analysis
+        C = "2026-09-30 (YTD)"
+        rows = [("us-gaap_RevenueFromContractWithCustomerExcludingAssessedTax", "Net sales", "Revenue", 1000.0),
+                ("us-gaap_CostOfGoodsAndServicesSold", "Cost of products sold", "CostOfGoodsAndServicesSold", 600.0),
+                ("us-gaap_SellingGeneralAndAdministrativeExpense", "SG&A", "SellingGeneralAndAdminExpenses", 200.0),
+                ("us-gaap_GainsLossesOnExtinguishmentOfDebt", "Loss on debt extinguishment", "LossOnDebtExtinguishment", 10.0),
+                ("us-gaap_DeconsolidationGainOrLossAmount", "Gain on deconsolidation of subsidiary", "NonoperatingIncomeExpense", -500.0),
+                ("us-gaap_OtherNonoperatingIncomeExpense", "Other (income) expense", "NonoperatingIncomeExpense", -40.0),
+                ("us-gaap_InterestExpenseNonoperating", "Interest and other financial charges", "InterestExpense", 30.0),
+                ("us-gaap_IncomeLossFromContinuingOperationsBeforeIncomeTaxes", "Income before taxes", "PretaxIncomeLoss", 700.0)]
+        df = pd.DataFrame([{"concept": c, "label": l, "standard_concept": s_, C: v} for c, l, s_, v in rows])
+        ebit, _ = analysis.built_ebit(analysis.income_lines(df, C))
+        self.assertAlmostEqual(ebit, 200.0)       # 1000 - 600 - 200: the gain, the other income and the debt loss are out
+
     def test_net_interest_sign(self):
         import analysis
         n = analysis._net_interest

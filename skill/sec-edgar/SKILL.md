@@ -98,6 +98,8 @@ Answering "why", in this order:
    the window), a 53-week year, year-earlier figures recast, D&A that looks too low, a changed fiscal calendar,
    EBIT built from pretax income. Each changes how far the move can be read as the business changing.
 6. If any company shows a NON-RELIANCE 8-K, warn first: its figures may be restated.
+   If a row's period reads "9 months ended" (or 3, 6) the company recast its figures during the year (a spin-off or
+   sale), so the comparison is year to date on one basis: say so, and do not put those amounts under an LTM multiple.
 7. Offer the spreadsheet (`--xlsx`) and give it to the user as a file to download.
 
 **Banks and insurers** get no EBITDA bridge or EV: the output says why and what to use (P/TBV, P/E, ROE,

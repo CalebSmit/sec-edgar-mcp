@@ -100,9 +100,15 @@ def income_lines(df, col) -> dict:
             if name in ("InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet", "InterestRevenueExpenseNet") \
                     and L["net_interest_exp"] is None:
                 L["net_interest_exp"] = _net_interest(lab, v, L.get("op_income"), L.get("pretax"))
-            elif not is_num(L.get("op_income")) and name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
-                          "OtherNonoperatingExpense") and L["other_nonop_income"] is None:
-                L["other_nonop_income"] = -v if _expense_positive(lab, name == "OtherNonoperatingExpense") else v
+            elif not is_num(L.get("op_income")) and (
+                    r.get("standard_concept") in ("NonoperatingIncomeExpense", "LossOnDebtExtinguishment")
+                    or name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
+                                "OtherNonoperatingExpense")):
+                # every non-operating line the statement shows, not only "other income": Honeywell's nine months
+                # held a gain on deconsolidating a subsidiary that put its EBITDA margin at 59%
+                amt = _income_amount(lab, v)
+                if amt:
+                    L["other_nonop_income"] = (L["other_nonop_income"] or 0.0) + amt
     if not is_num(L.get("op_income")) and not is_num(L.get("interest")) and not is_num(L.get("net_interest_exp")):
         by = _note_values(df, col)
         hit = next((by[n][1] for n in INTEREST_NOTE if n in by), None)
@@ -157,6 +163,25 @@ def _expense_positive(label: str, default: bool) -> bool:
     if e >= 0:
         return True
     return default
+
+
+def _income_amount(label: str, v: float) -> float:
+    """A non-operating line as an amount of income (negative = expense), read from its caption.
+    "Other (income) expense" -389 is income of 389; "Other income (expense), net" -40 an expense of 40;
+    "Gain on deconsolidation" is income and "Loss on debt extinguishment" an expense whatever sign they are
+    printed with (a single-step statement lists losses as positive costs, a multi-step one as negatives)."""
+    lab = label.lower()
+    if re.search(r"\((income|gain)s?\)", lab):
+        return -v
+    if re.search(r"\((expense|loss|charge)(es|s)?\)", lab):
+        return v
+    inc_w = re.search(r"income|gain", lab)
+    exp_w = re.search(r"expense|loss|charge|cost|impairment", lab)
+    if exp_w and not inc_w:
+        return -abs(v)
+    if inc_w and not exp_w and "gain" in lab and "income" not in lab:
+        return abs(v)
+    return v
 
 
 def _net_interest(label: str, v: float, op, pretax) -> float:
@@ -779,6 +804,29 @@ def snapshot(c, f, all_filings) -> dict:
         kinc, kcf = kst["inc"], kst["cf"]
         if not _col(kinc, "FY") or not _col(kcf, "FY"):
             raise UserError(SHORT_YEAR.format(name=c.name, form=k.form, filed=k.filing_date))
+        kicol, kccol = _col(kinc, "FY")[0], _col(kcf, "FY")[0]
+        # The fiscal year as a later 10-K restates it, when it does. Crown Castle put its fiber business into
+        # discontinued operations during 2025: its September 2025 10-Q is recast in both columns, its 10-K for
+        # 2024 is not, and fiscal year + YTD - prior YTD from those gave an operating loss of 2.9 billion for a
+        # year in which it earned 2.1 billion. The 10-K for 2025 shows 2024 on the new basis.
+        later = [x for x in all_filings if x.form.startswith(tools.ANNUAL) and x.form.upper() != "10-KT"
+                 and str(x.filing_date) > str(f.filing_date)]
+        if later:
+            try:
+                k2 = min(later, key=lambda x: str(x.filing_date))
+                st2 = statements(k2)
+                c2 = [x for x in _col(st2["inc"], "FY") if str(x)[:10] == str(kicol)[:10]]
+                old, new = revenue_line(kinc, kicol), revenue_line(st2["inc"], c2[0]) if c2 else None
+                if is_num(old) and is_num(new) and old and abs(new / old - 1) > 0.01:
+                    cc2 = [x for x in _col(st2["cf"], "FY") if str(x)[:10] == str(kicol)[:10]]
+                    notes.append(f"the fiscal year ended {str(kicol)[:10]} is taken as recast in the {k2.form} filed {k2.filing_date} "
+                                 f"(revenue {money(new)}, against {money(old)} as first filed), to match the recast year-to-date columns")
+                    kinc, kicol = st2["inc"], c2[0]
+                    if cc2:
+                        kcf, kccol = st2["cf"], cc2[0]
+                    used.append(k2)
+            except Exception:
+                pass
         qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
         if not qi or not qc:
             raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no year-to-date column, so no LTM.")
@@ -810,13 +858,13 @@ def snapshot(c, f, all_filings) -> dict:
             raise CalendarChange(f"{c.name}: the {f.form} for Q{qn} to {tools.period(f)} does not follow the fiscal year in the "
                                  f"{k.form} to {tools.period(k)} ({gap} days apart): the fiscal calendar changed, so no LTM can "
                                  "be built from these filings")
-        fy_i, fy_c = income_lines(kinc, _col(kinc, "FY")[0]), None
+        fy_i, fy_c = income_lines(kinc, kicol), None
         cur_i, pri_i = income_lines(inc, qi[0]), income_lines(pinc, pi_col)
         lines = {}
         for key in fy_i:
             a, b, x = fy_i[key], cur_i[key], pri_i[key]
             lines[key] = a + b - x if all(is_num(v) for v in (a, b, x)) else None
-        kcol = _col(kinc, "FY")[0]
+        kcol = kicol
         ni = common_ltm(NET_INCOME_CONCEPTS, (kinc, kcol), (inc, qi[0]), (pinc, pi_col))
         if ni is not None:
             lines["net_income"] = ni
@@ -841,7 +889,7 @@ def snapshot(c, f, all_filings) -> dict:
         between = {}
         for cpt, lab in range_rows(kinc) + range_rows(inc):
             between[cpt] = (lab, ok_ * z(kmap.get(cpt)) + oq * (z(qcur.get(cpt)) - z(qpri.get(cpt))))
-        fy_c, fl_lab = da_line(kcf, _col(kcf, "FY")[0])
+        fy_c, fl_lab = da_line(kcf, kccol)
         cur_c, da_lab = da_line(cfs, qc[0])
         pri_c, _ = da_line(pcf, pc_col)
         lines["da"] = fy_c + cur_c - pri_c if all(is_num(v) for v in (fy_c, cur_c, pri_c)) else None
@@ -1020,7 +1068,50 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
         raise UserError(f"{c.name}: the latest LTM ({now['basis']}) can be built, but not the one a year earlier "
                         f"({e}); a recent listing or merger. Use ratios, multiples and quarters for it.") from None
     _restated(latest, prior, now, prev)
+    if now.pop("mixed_basis", None):
+        _to_year_to_date(latest, now, prev)
     return c, now, prev
+
+
+def _to_year_to_date(latest, now, prev) -> None:
+    """Compare the year to date with the year to date a year earlier, both as the latest 10-Q shows them.
+
+    After a spin-off or sale during the year (Honeywell, 2026) the 10-Q's two year-to-date columns are on the
+    new basis and the last 10-K is on the old one: an LTM built from them holds a quarter of the departed
+    business, and its margin means nothing (36% where the quarters run at 15%). The year-to-date pair is the
+    one comparison the filings give on one basis. Flows only: balance sheets and shares stay as they were."""
+    st = statements(latest)
+    inc, cfs = st["inc"], st["cf"]
+    qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
+    _, pi = _year_before(inc, qi)
+    _, pc = _year_before(cfs, qc)
+    if not qi or not qc or pi is None or pc is None:
+        return
+    months = round((datetime.fromisoformat(str(qi[0])[:10]) - datetime.fromisoformat(tools.period(now["used"][1]))).days / 30.4) \
+        if len(now["used"]) > 1 and tools.period(now["used"][1]) else None
+    made = []
+    for icol, ccol in ((qi[0], qc[0]), (pi, pc)):
+        L = income_lines(inc, icol)
+        L["da"] = da_line(cfs, ccol)[0]
+        L["ebit"], _ = built_ebit(L)
+        if not is_num(L.get("gross_profit")) and is_num(L.get("revenue")) and is_num(L.get("cogs")):
+            L["gross_profit"] = L["revenue"] - L["cogs"]
+        L["ebitda"] = L["ebit"] + L["da"] if is_num(L.get("ebit")) and is_num(L.get("da")) else None
+        if not is_num(L.get("revenue")) or not is_num(L.get("ebit")):
+            return
+        o = orientation(inc, icol)
+        vals = {r["concept"]: r.get(icol) for _, r in inc.iterrows()}
+        made.append((L, [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()],
+                     {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}, str(icol)[:10]))
+    span = f"{months} months" if months else "year to date"
+    for snap, (L, rows, between, end) in zip((now, prev), made):
+        snap["lines"], snap["is_rows"], snap["between"] = L, rows, between
+        snap["basis"] = f"{span} ended {end}"
+    now["notes"] = [n for n in now["notes"] if "as first filed" not in n and "taken as recast" not in n]
+    now["notes"].append(f"the company recast its figures during the year (a spin-off, sale or accounting change), so no LTM on one "
+                        f"basis can be built until the next 10-K: this compares the {span} to date with the same {span} a year "
+                        "earlier, both as the latest 10-Q shows them. Amounts are for that span, not twelve months: do not use "
+                        "them for an LTM multiple")
 
 
 def _recast_annual(latest, prev) -> bool:
@@ -1067,9 +1158,13 @@ def _restated(latest, prior, now, prev=None) -> None:
                                 f"against {money(orig)} as first filed: discontinued operations or an accounting change), so "
                                 "both years are on one basis; its balance sheet is as first filed")
         elif is_num(recast) and is_num(orig) and orig and abs(recast / orig - 1) > 0.01:
+            if kind == "YTD" and abs(recast / orig - 1) > 0.05 and not any("taken as recast" in n for n in now["notes"]):
+                now["mixed_basis"] = True
             now["notes"].append(f"the latest filing shows the year-earlier {kind} revenue as {money(recast)} against {money(orig)} "
                                 "as first filed (recast, e.g. for discontinued operations): the year-earlier column here is as "
-                                "first filed, so growth and margin changes mix in the recast")
+                                "first filed, so growth and margin changes mix in the recast. The latest LTM itself adds a fiscal "
+                                "year on the old basis to year-to-date columns on the new one until the next 10-K: treat its "
+                                "revenue and margins with care, and see quarters for the recast run-rate")
     except Exception:
         pass
 
