@@ -63,7 +63,8 @@ for args in CMDS + [RO]:
     if args is RO:
         os.makedirs("/tmp/nobody", exist_ok=True)
         os.chmod("/tmp/nobody", 0o777)
-        subprocess.run(["chmod", "-R", "a-w", "/work/sec-edgar"])
+        subprocess.run(["chmod", "a+rx", "/work"])
+        subprocess.run(["chmod", "-R", "a+rX,a-w", "/work/sec-edgar"])
     p = subprocess.Popen([sys.executable, "/work/sec-edgar/scripts/sec.py"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **extra)
     out, err = p.communicate()
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
