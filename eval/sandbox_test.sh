@@ -39,10 +39,32 @@ CMDS = [
     ["pack", "CAT", "DE", "AGCO", "OSK", "--prices", "CAT=561.31:373.73,DE=471.20:410.15,AGCO=104.5,OSK=128.4", "--xlsx", "/work/p.xlsx"],
     ["footnotes", "OSK", "total compensation", "--form", "DEF 14A", "--max", "2"],
     ["margins", "SAP", "FDX", "UNH", "--no-mdna"],
+    ["doctor"],
+    ["multiples", "activision blizzard", "TTWO", "--as-of", "2021-12-31", "--prices", "activision blizzard=66.53,TTWO=177.7"],
+    ["screen", "--sic", "6022", "--state", "IA,MN,WI,IL", "--min-assets", "500", "--max-assets", "5000"],
+    ["financials", "TAP", "--years", "2", "--as-of", "2019-06-30"],
+    ["margins", "caterpiller", "GSK", "THO", "--no-mdna"],
 ]
-for args in CMDS:
+import os
+
+
+def as_nobody():
+    os.setgid(65534)
+    os.setuid(65534)
+
+
+# Claude.ai mounts a skill's folder read-only and runs as an ordinary user: the last command runs that way, from
+# the skill folder, with a relative --xlsx. It must write the workbook somewhere writable and say where.
+RO = ["pack", "CAT", "OSK", "--prices", "CAT=561.31,OSK=128.4", "--xlsx", "ro_test.xlsx"]
+for args in CMDS + [RO]:
     t = time.time()
-    p = subprocess.Popen([sys.executable, "/work/sec-edgar/scripts/sec.py"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    extra = dict(cwd="/work/sec-edgar", preexec_fn=as_nobody,
+                 env=dict(os.environ, HOME="/tmp/nobody", EDGAR_LOCAL_DATA_DIR="/tmp/nobody/edgar", SEC_EDGAR_OUTPUT_DIR="/tmp/nobody")) if args is RO else {}
+    if args is RO:
+        os.makedirs("/tmp/nobody", exist_ok=True)
+        os.chmod("/tmp/nobody", 0o777)
+        subprocess.run(["chmod", "-R", "a-w", "/work/sec-edgar"])
+    p = subprocess.Popen([sys.executable, "/work/sec-edgar/scripts/sec.py"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **extra)
     out, err = p.communicate()
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
     first = next((l for l in out.splitlines() if l.strip()), "")
@@ -50,13 +72,15 @@ for args in CMDS:
     print(f"== {' '.join(args)[:60]:60} exit {p.returncode}  {time.time() - t:5.0f} s  peak so far {peak:5.0f} MB  {len(out):7,} chars | {first[:70]}")
     for l in bad + (err.strip().splitlines()[-4:] if p.returncode else []):
         print("     ", l[:300])
+    if args is RO:
+        print("     ", [l for l in out.splitlines() if "Workbook written" in l][:1])
 EOF
 $CMD run --rm $BLOCK -v "$WORK:/work" -w /work --memory 4g \
     -e https_proxy=http://$PROXY_IP:8080 -e REQUESTS_CA_BUNDLE=/work/ca.pem -e PIP_CERT=/work/ca.pem \
     -e SEC_RATE_LIMIT_PER_SEC="${SEC_RATE_LIMIT_PER_SEC:-4}" \
     docker.io/library/python:3.12-slim sh -c "
       echo '== direct to sec.gov, no proxy (must fail):'; env -u https_proxy python -c \"import urllib.request as u; u.urlopen('https://www.sec.gov', timeout=5)\" 2>&1 | tail -1
-      t0=\$(date +%s); pip install -q --root-user-action=ignore --proxy http://$PROXY_IP:8080 edgartools openpyxl 2>&1 | tail -2
+      t0=\$(date +%s); pip install -q --root-user-action=ignore --proxy http://$PROXY_IP:8080 edgartools==6.4.0 openpyxl 2>&1 | tail -2
       echo \"== pip install: \$(( \$(date +%s) - t0 )) s\"
       python -m zipfile -e skill.zip /work >/dev/null
       python run.py

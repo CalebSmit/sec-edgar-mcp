@@ -165,6 +165,27 @@ def _cli(text: str) -> str:
     return text
 
 
+def _writable(path: str) -> str:
+    """Where a spreadsheet can actually be written. In Claude.ai the skill's own folder is read-only, and a
+    command run from it with --xlsx comp_set.xlsx would end in a permission error after two minutes of work.
+    A path that cannot be written moves to the sandbox's outputs folder if there is one, else the temp folder;
+    the command's last line always names the file's real place."""
+    import tempfile
+    p = Path(path).expanduser()
+    target = p if p.is_absolute() else Path.cwd() / p
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        probe = target.parent / f".sec_edgar_write_test_{os.getpid()}"
+        probe.write_text("x")
+        probe.unlink()
+        return str(target)
+    except OSError:
+        for d in (os.environ.get("SEC_EDGAR_OUTPUT_DIR"), "/mnt/user-data/outputs", tempfile.gettempdir()):
+            if d and os.path.isdir(d) and os.access(d, os.W_OK):
+                return str(Path(d) / p.name)
+        return str(target)
+
+
 def _prices(spec: str) -> dict:
     """"CAT=561.31:573.73,DE=471.2:410.15" -> {"CAT": [561.31, 573.73], ...}"""
     prices = {}
@@ -209,6 +230,8 @@ def main() -> int:
         tools.configure()
         if isinstance(getattr(a, "tickers", None), list):      # fulltext's --tickers is a comma-separated string
             a.tickers = _tickers(a.tickers)
+        if getattr(a, "xlsx", None):
+            a.xlsx = _writable(a.xlsx)
         if a.cmd == "pack":
             import pack
             sys.stdout.reconfigure(encoding="utf-8")

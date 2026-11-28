@@ -24,8 +24,9 @@ The install takes from half a minute to two minutes; tell the user it is setting
 in a way you cannot explain, run `python scripts/sec.py doctor` and show the user its output: it says whether a
 package, the SEC contact line or a blocked domain is the cause, and who can fix it.
 
-Run commands from this skill's folder. Each prints Markdown ending in a Source
-block. Run a whole comp set in one command, not one company at a time. When the
+Run commands from this skill's folder (`python scripts/sec.py ...`) or by the script's full path. Each prints
+Markdown ending in a Source block. A spreadsheet goes where `--xlsx` says; if that folder cannot be written (the
+skill's own folder is read-only) it goes to the outputs folder, and the command's last lines name the real path. Run a whole comp set in one command, not one company at a time. When the
 user names a comp set, save it (`comps.txt`, tickers separated by commas or new
 lines) and pass the file wherever tickers go: `python scripts/sec.py margins comps.txt`.
 
