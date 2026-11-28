@@ -8,6 +8,8 @@ costs little more than the margin bridge alone.
 """
 from __future__ import annotations
 
+import re
+
 import analysis
 import ratios
 import workbook
@@ -61,13 +63,55 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
     srcs = [s for md in mds for s in workbook.sources_from_md(md)]
     workbook.write(path, sheets, srcs)
     if mult:
-        workbook.write_multiples(path, mult, append=True)
+        note = (f"Valuation date {as_of}: only filings made public by then. " if as_of else "Latest filings. ") + \
+               "Prices: see the Price source column. Flags for each company are in the last column and on the Flags sheet."
+        workbook.write_multiples(path, mult, note=note, append=True)
         sheets = {"Trading multiples": None, **sheets}
     # The flags (not pro forma, P/E resting on non-operating items, mixed tags, blank cells) are what make the
     # figures usable: printing only the tables dropped them all.
-    flags = _flags(m_md) + _flags(mu_md, notes_block=True) + _flags(r_md)
+    listed = [f"{t}: {n}" for t in ts for n in analysis.NOTES.get(t, [])]
+    flags = _dedupe(listed + _flags(mu_md, notes_block=True) + [f"{t}: {n}" for t in ts for n in ratios.NOTES.get(t, [])])
     if flags:
-        parts.append("**Flags to pass on**\n\n" + "\n".join(f"- {x}" for x in dict.fromkeys(flags)))
-    return ("\n\n".join(parts) + f"\n\n**Workbook written: {path}** (sheets: {', '.join(sheets)}, Sources; "
-            f"{len({s.get('accession_number') for s in srcs})} filings). The per-company detail, the lines inside \"other "
-            "operating items\" and the 8-K events are in the margins command's output: run it for the full why.")
+        parts.append("**Flags to pass on**\n\n" + "\n".join(f"- {x}" for x in flags))
+        _flags_sheet(path, flags)
+    used = mu_md.split("**Lines used for EV")
+    if len(used) > 1:
+        parts.append("**Lines used for EV" + used[1].split("\n**")[0].rstrip())
+    src = mu_md.split("**Sources (SEC EDGAR)**")
+    return ("\n\n".join(parts) + f"\n\n**Workbook written: {path}** (sheets: {', '.join(sheets)}, "
+            + ("Flags, " if flags else "") + f"Read me, Sources; {len({s.get('accession_number') for s in srcs})} filings). "
+            "The per-company detail, the lines inside \"other operating items\" and the 8-K events are in the margins "
+            "command's output: run it for the full why."
+            + ("\n\n---\n**Sources (SEC EDGAR)** (latest filing per company; every filing used is on the Sources sheet)"
+               + src[1] if len(src) > 1 else ""))
+
+
+def _dedupe(flags: list[str]) -> list[str]:
+    """One line per flag. The margin bridge joins a company's notes with "; " and the multiples list them one by
+    one, so every flag came out two or three times; ratios repeat a note per year with a different figure."""
+    out, seen = [], set()
+    for line in flags:
+        t, _, rest = line.partition(": ")
+        for part in [rest.strip().rstrip(".")]:
+            key = (t, re.sub(r"[\d.,%$()]+", "#", part.lower())[:60])
+            if part and key not in seen:
+                seen.add(key)
+                out.append(f"{t}: {part}.")
+    return out
+
+
+def _flags_sheet(path: str, flags: list[str]) -> None:
+    from openpyxl import load_workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    wb = load_workbook(path)
+    ws = wb.create_sheet("Flags", 1 if "Trading multiples" in wb.sheetnames else 0)
+    ws.append(["Ticker", "Flag: read before using the figures"])
+    for j in (1, 2):
+        ws.cell(1, j).font, ws.cell(1, j).fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F3A5F")
+    for line in flags:
+        t, _, rest = line.partition(": ")
+        ws.append([t, rest])
+        ws.cell(ws.max_row, 2).alignment = Alignment(wrap_text=True, vertical="top")
+    ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 12, 130
+    ws.freeze_panes = "A2"
+    wb.save(path)

@@ -22,6 +22,9 @@ import tools
 from tools import UserError, is_num, md_table, money, pct
 
 
+NOTES: dict = {}      # ticker -> notes as a list, for the pack
+
+
 def _cols(df, kind):
     return [c for c in df.columns if str(c).endswith(f"({kind})")]
 
@@ -259,6 +262,7 @@ def ratios(tickers: list[str], years: int = 3, as_of: str | None = None) -> tupl
         keys = list(v0)
         rows = [[k] + [fmt(k, v[k]) for _, v in cols] for k in keys if any(v[k] is not None for _, v in cols)]
         out += [f"### {t}: {c.name}", "", md_table([""] + [lab for lab, _ in cols], rows), ""]
+        NOTES[t] = list(r["notes"])
         if r["notes"]:
             out += ["Notes: " + "; ".join(r["notes"]) + ".", ""]
         for lab, v in cols:

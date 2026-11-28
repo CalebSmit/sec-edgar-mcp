@@ -49,7 +49,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
     prices = {k.upper(): v for k, v in (prices or {}).items()}
     on = date.fromisoformat(as_of) if as_of else date.today()
     _, res = analysis._run_all(ts, lambda t: _latest(t, as_of))
-    rows, data, errors, sources, notes = [], [], [], [], []
+    rows, data, errors, sources, notes, used = [], [], [], [], [], []
     yahoo = False
     vals = {m: [] for m, _, _ in METRICS}
     for t in ts:
@@ -67,7 +67,8 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
                 errors.append(f"- {t}: reports in {cur}; pass its price in {cur} per ordinary share (a US quote is often an ADR).")
                 continue
             p, d = analysis.yahoo_close(t, on)
-            psrc, yahoo = f"Yahoo {d}", True
+            p = round(p, 2) if is_num(p) else p      # the endpoint returns 336.9500122070312
+            psrc, yahoo = f"Yahoo close of {d} (unofficial)", True
         if not is_num(p) or not is_num(s["shares"]):
             errors.append(f"- {t}: no " + ("price" if not is_num(p) else "share count on the cover page") + ".")
             continue
@@ -88,7 +89,13 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
                "shares": s["shares"], "market_cap": mcap, "ev": ev, "ltm_revenue": dens["revenue"], "ltm_ebitda": dens["ebitda"],
                "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"],
                "debt": B["debt"], "pref_nci": (B["pref"] or 0) + (B["nci"] or 0), "cash": B["cash"], "financial": bool(kind),
-               "balance_sheet_date": s["bs_date"], "filing": s["filing"].accession_no}
+               "balance_sheet_date": s["bs_date"], "filing": s["filing"].accession_no,
+               "shares_date": str(s.get("shares_date") or "")[:10],
+               "debt_lines": "; ".join(B["lines"]["Debt"]) or "none found", "cash_lines": "; ".join(B["lines"]["Cash"]),
+               "nci_pref_lines": "; ".join(B["lines"]["Noncontrolling interest"] + B["lines"]["Preferred"])}
+        used.append(f"- {t}: debt {money(B['debt'])} = {rec['debt_lines']}; cash {money(B['cash'])} = {rec['cash_lines'] or 'none found'}"
+                    + (f"; preferred + NCI {money(rec['pref_nci'])} = {rec['nci_pref_lines']}" if rec["pref_nci"] else "")
+                    + f"; {s['shares'] / 1e6:,.1f}M shares at {rec['shares_date'] or 'the cover date'}; price {psrc}")
         for m, num, den in METRICS:
             a, b = base[num], dens[den]
             x = a / b if is_num(a) and is_num(b) and b > 0 else None
@@ -115,6 +122,8 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         if kind:
             notes.append(f"{t}: {analysis.an(kind)}, so EV multiples are not meaningful; P/E and P/B shown.")
         notes += [f"{t}: {n}" for n in s["notes"]]
+        notes += [f"{t}: {n}" for n in analysis.context_flags(c, s, as_of)]
+        rec["flags"] = " | ".join(n.split(": ", 1)[1] for n in notes if n.startswith(f"{t}: "))
         rows.append(row)
         data.append(rec)
         for f in s["used"][:1]:
@@ -124,7 +133,9 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
                     ("Mean", statistics.fmean), ("25th percentile", lambda v: _q(v, 0.25)), ("Low", min)):
         stats.append([f"**{lab}**", "", "", "", "", "", ""] + [f"{fn(vals[m]):.1f}x" if vals[m] else "" for m, _, _ in METRICS])
     head = ["Ticker", "Latest period", "Price", "Market cap ($M)", "EV ($M)", "Revenue ($M)", "EBITDA ($M)"] + [m for m, _, _ in METRICS]
-    out = [f"## Trading multiples, prices as of {on.isoformat()}" + (f"; filings made public by {as_of}" if as_of else ""), "",
+    supplied = all(d_["price_source"] == "supplied" for d_ in data)
+    out = ["## Trading multiples, " + ("prices as supplied" if supplied and data else f"prices as of {on.isoformat()}")
+           + (f"; filings made public by {as_of}" if as_of else ""), "",
            md_table(head, rows + ([[""] * 7 + [""] * len(METRICS)] + stats if rows else [])), "",
            f"_Statistics over {len(rows)} companies, n/m excluded (negative or zero earnings or book value). EV = price x "
            "cover-page shares + debt + preferred + noncontrolling interest - cash, at the latest balance sheet; LTM figures "
@@ -134,6 +145,9 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
     if yahoo:
         out += ["**Some prices came from Yahoo Finance's unofficial endpoint.** Check them against the firm's licensed "
                 "source, or pass prices (`TICKER=price`).", ""]
+    if used:
+        # SKILL.md tells Claude to check the debt lines against the debt note; only the ev command printed them
+        out += ["**Lines used for EV (check debt against the debt note: `notes TICKER debt`)**", ""] + used + [""]
     if notes:
         out += ["**Notes**", ""] + [f"- {n}" for n in dict.fromkeys(notes)] + [""]
     if errors:

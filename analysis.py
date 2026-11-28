@@ -1187,6 +1187,61 @@ EVENT_ITEMS = {"1.01": "material agreement", "2.01": "acquisition or disposal co
                "2.06": "material impairment", "4.02": "NON-RELIANCE on past financial statements (possible restatement)"}
 
 
+NOTES: dict = {}      # ticker -> the margin bridge's notes as a list (the pack lists them one per line)
+
+
+def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
+    """What happened around the figures that a table cannot show: a finance arm inside the debt, a deal that
+    closed after the share count, results released after the latest 10-Q, a merger proxy on file. Each of
+    these was missed by a simulated analyst reading the multiples alone (2026-11-28)."""
+    out = []
+    f = s["filing"]
+    end = as_of or date.today().isoformat()
+    try:
+        bs = statements(f)["bs"]
+        bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
+        fr = [abs(r.get(bcol)) for _, r in bs.iterrows() if is_num(r.get(bcol)) and
+              re.search(r"(?i)financ\w* receivable|receivables\W+financ|notes and accounts receivable.*financ|finance receivables", str(r.get("label", "")))]
+        debt = s["bs"].get("debt")
+        if fr and is_num(debt) and debt > 0 and max(fr) > 0.25 * debt:
+            out.append(f"debt of {money(debt)} ($M) includes the borrowings of a captive finance arm (financing receivables of "
+                       f"{money(max(fr))} on the balance sheet): EV, EV multiples and leverage mix the industrial and lending "
+                       "businesses, and are not comparable with a company that has none")
+    except Exception:
+        pass
+    try:
+        fl = c.get_filings(form="8-K")
+        sd = str(s.get("shares_date") or "")[:10]
+        for k in (list(fl.head(200 if as_of else 40)) if fl is not None and len(fl) else []):
+            fd = str(k.filing_date)
+            if fd > end:
+                continue
+            if fd <= str(f.filing_date):
+                break
+            items = [i.strip() for i in str(getattr(k, "items", "") or "").split(",")]
+            if "2.01" in items and sd and fd > sd:
+                out.append(f"an acquisition or disposal closed after the share count date ({sd}): 8-K filed {fd}. If shares or debt "
+                           "were issued for it, market cap and EV here are from before the deal while the price is from after it")
+            if "2.02" in items:
+                out.append(f"results for a later period were released on {fd} (8-K item 2.02), after the {f.form} used here: the LTM "
+                           f"stops at {s['period_end']}; read the release with read --form 8-K --which {k.accession_no} --section EX-99.1")
+                break
+    except Exception:
+        pass
+    try:
+        since = (date.fromisoformat(end) - timedelta(days=400)).isoformat()
+        for form in ("DEFM14A", "SC TO-T", "SC 14D9"):
+            fl = c.get_filings(form=form)
+            hit = next((k for k in (list(fl.head(5)) if fl is not None and len(fl) else []) if since <= str(k.filing_date) <= end), None)
+            if hit is not None:
+                out.append(f"a {form} was filed {hit.filing_date} (a signed merger or tender offer): the share price may be a deal "
+                           "price, not a minority trading price; consider leaving it out of the trading multiples")
+                break
+    except Exception:
+        pass
+    return out
+
+
 def events(c, days: int = 400, as_of: str | None = None) -> list[str]:
     """8-Ks of the last ~13 months whose item numbers explain a margin or EV move, from the filing list
     (no documents downloaded). Item 4.02 is flagged loudly: the figures may be restated."""
@@ -1252,6 +1307,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
         cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
         bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
         notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith(("shares are the sum", "D&A ="))]))
+        NOTES[t] = list(notes)
         data.append({"ticker": t, "company": c.name, "basis_latest": now["basis"], "basis_prior": prev["basis"],
                      "revenue_prior": ra, "revenue_latest": rb, "revenue_growth": g,
                      "ebitda_prior": prev["lines"].get("ebitda"), "ebitda_latest": now["lines"].get("ebitda"),

@@ -48,10 +48,10 @@ def pretty(name: str) -> str:
     """basis_latest -> Basis latest; bps_SG&A -> SG&A (bps); ebitda_margin_prior -> EBITDA margin prior.
     Headers that are already words ("Debt / EBITDA") are kept."""
     n = str(name)
+    if n.startswith("bps_"):      # before the "already words" test: "bps_Gross margin" has a space
+        return n[4:] + " (bps)"
     if " " in n or "/" in n:
         return n
-    if n.startswith("bps_"):
-        return n[4:] + " (bps)"
     if n == "change_bps":
         return "Change (bps)"
     parts = [WORDS.get(w.lower(), w) for w in n.split("_")]
@@ -142,7 +142,7 @@ def write(path: str, sheets: dict[str, list[dict]], sources: list[dict] | None =
     if sources:
         ws = wb.create_sheet("Sources")
         cols = list(dict.fromkeys(k for r in sources for k in r))
-        ws.append(cols)
+        ws.append([pretty(c) if c != "url" else "Link" for c in cols])
         for j in range(1, len(cols) + 1):
             ws.cell(1, j).font, ws.cell(1, j).fill = head_font, head_fill
         seen = set()
@@ -193,6 +193,9 @@ LIVE_COLS = [  # header, key in the record, kind; "=" starts a formula built per
     ("LTM EBIT (M)", "ltm_ebit", "money"), ("LTM net income (M)", "ltm_net_income", "money"), ("Book equity (M)", "book_equity", "money"),
     ("EV / Revenue", "=EV/L", "mult"), ("EV / EBITDA", "=EV/M", "mult"), ("EV / EBIT", "=EV/N", "mult"),
     ("P / E", "=MC/O", "mult"), ("P / B", "=MC/P", "mult"),
+    # what a reviewer asks of each row: where the price came from, how old the share count is, which lines are in EV
+    ("Price source", "price_source", ""), ("Shares as of", "shares_date", ""), ("Balance sheet date", "balance_sheet_date", ""),
+    ("Debt lines used", "debt_lines", ""), ("Cash lines used", "cash_lines", ""), ("Flags", "flags", ""),
 ]       # (P / TBV is in the Markdown table; the sheet keeps book equity, from which it follows)
 
 
@@ -268,7 +271,7 @@ def write_multiples(path: str, rows: list[dict], sources: list[dict] | None = No
             rng = f"{L(j)}{first}:{L(j)}{last}"
             ws.cell(r, j, f'=IFERROR({fn.format(rng=rng)},"")').number_format = FMT["mult"]
     for j, (h, _, _) in enumerate(LIVE_COLS, start=1):
-        ws.column_dimensions[L(j)].width = 30 if h == "Company" else max(10, len(h) + 2)
+        ws.column_dimensions[L(j)].width = 30 if h == "Company" else 44 if h.endswith("lines used") or h == "Flags" else max(10, len(h) + 2)
     ws.freeze_panes = ws.cell(first, 3)
     ws.append([])
     ws.append(["Blue cells are inputs: replace a price and everything recalculates. Prices must be in each company's "
@@ -277,7 +280,7 @@ def write_multiples(path: str, rows: list[dict], sources: list[dict] | None = No
     if sources:
         sw = wb.create_sheet("Sources")
         cols = list(dict.fromkeys(k for s in sources for k in s))
-        sw.append(cols)
+        sw.append([pretty(c) if c != "url" else "Link" for c in cols])
         for s in {tuple(s.get(c) for c in cols): s for s in sources}.values():
             sw.append([s.get(c) for c in cols])
             u = sw.cell(sw.max_row, len(cols)).value
