@@ -630,6 +630,7 @@ def unflip_losses(inc) -> None:
             for c in cols:
                 if is_num(inc.at[i, c]):
                     inc.at[i, c] = -inc.at[i, c]
+            inc.at[i, "preferred_sign"] = 1.0      # the number is now as the element defines it
     inc.attrs["losses_signed"] = True
 
 

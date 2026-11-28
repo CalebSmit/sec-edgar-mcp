@@ -206,12 +206,14 @@ async def search_edgar(query: str, tickers: list[str] | None = None, forms: list
 
 @mcp.tool(annotations=READ)
 async def find_comparable_companies(sic: str | None = None, like: str | None = None, min_revenue_m: float | None = None,
-                                    max_revenue_m: float | None = None, year: int | None = None, limit: int = 40) -> str:
+                                    max_revenue_m: float | None = None, year: int | None = None, limit: int = 40,
+                                    min_assets_m: float | None = None, max_assets_m: float | None = None,
+                                    states: str | None = None) -> str:
     """Candidate guideline companies: every listed SEC filer under one or more SIC codes ("3531" or "3523,3531"),
     or under the subject's code (like="CAT"), with fiscal-year revenue and operating margin from XBRL frames,
     filtered by revenue in USD millions. A starting list for building a comp set; read each business description."""
     import screen
-    return await _run(screen.find_peers, sic, like, min_revenue_m, max_revenue_m, year, True, limit)
+    return await _run(screen.find_peers, sic, like, min_revenue_m, max_revenue_m, year, True, limit, min_assets_m, max_assets_m, states)
 
 
 @mcp.tool(annotations=READ)
