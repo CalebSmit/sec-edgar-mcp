@@ -143,6 +143,8 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
   debt concept: check)" was added from the company's own tag; say so.
 - *P/E:* if the output says non-operating items are a large share of pretax income, P/E rests on a gain or
   investment income: find it (`footnotes X "gain"`) before using the multiple.
+- *The right company:* check the name in each output's heading is the one the user meant. Tickers are reused:
+  "PARA" now belongs to Parabolic Technologies, not Paramount. If in doubt, `search` the name first.
 - *A company you cannot find* may have been taken over (its ticker leaves the SEC list): `fulltext "Company Name"`
   shows who reported the deal; then use the buyer.
 - `profile`, `notes`, `footnotes`, `owners`, `changes` take one ticker each: run them in turn for a comp set.
