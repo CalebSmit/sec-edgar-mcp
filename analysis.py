@@ -839,6 +839,15 @@ def snapshot(c, f, all_filings) -> dict:
                 pass
         qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
         if not qi or not qc:
+            # A first quarter of 16 weeks (Jack in the Box, most restaurant chains; 12 or 13 afterwards) comes
+            # with bare dates for column names, neither "(Q1)" nor "(YTD)". In a first quarter the quarter is
+            # the year to date, so those columns are it. Only then: later in the year a bare column could be
+            # three months. (Jack in the Box had been dropped from a seven-company guideline set.)
+            gap1 = (datetime.fromisoformat(tools.period(f)) - datetime.fromisoformat(tools.period(k))).days if tools.period(f) and tools.period(k) else 999
+            bare = lambda df: [x for x in df.columns if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x))]
+            if 60 <= gap1 <= 130 and len(bare(inc)) >= 2 and len(bare(cfs)) >= 2:
+                qi, qc = bare(inc), bare(cfs)
+        if not qi or not qc:
             raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no year-to-date column, so no LTM.")
         # The year-earlier YTD column, chosen by date: Fortune Brands' 10-Q carries a stray June 2026 YTD column,
         # and "the second YTD column" was taken for the year-earlier one (its LTM revenue came out blank). When
@@ -967,6 +976,18 @@ def latest_snapshot(c, fl) -> dict:
             raise
         s = snapshot(c, annual[0], fl)
         s["notes"].append(str(e).split(": ", 1)[-1] + "; the latest fiscal year is used instead of LTM")
+        return s
+    except UserError as e:
+        # No LTM for another reason (a 10-Q without usable columns, no prior-year column): the latest fiscal
+        # year with the reason, never a company silently missing from a multiples table.
+        if "LTM" not in str(e):
+            raise
+        annual = [f for f in fl if f.form.startswith(tools.ANNUAL) and f.form.upper() != "10-KT"]
+        if not annual:
+            raise
+        s = snapshot(c, annual[0], fl)
+        s["notes"].append("no LTM could be built (" + str(e).split(": ", 1)[-1].rstrip(".") + "): the latest fiscal year is used, "
+                          "which is older than the other companies' periods")
         return s
 
 

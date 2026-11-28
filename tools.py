@@ -792,6 +792,14 @@ def _ytd(c: Company, years_note: list[str], as_of: str | None = None) -> str:
         if len(ytd) < 2 or not fy:
             # Q1 10-Qs have no YTD column: the quarter is the YTD.
             ytd = [col for col in qd.columns if re.search(r"\(Q\d\)$", str(col))][:2]
+        if len(ytd) < 2 and fy:
+            # a 16-week first quarter has bare dates for column names (see analysis.snapshot)
+            try:
+                first_q = 60 <= (date.fromisoformat(period(q)) - date.fromisoformat(period(k))).days <= 130
+            except Exception:
+                first_q = False
+            if first_q:
+                ytd = [col for col in qd.columns if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(col))][:2]
         if len(ytd) < 2 or not fy:
             continue
         cur, prior, fy0 = ytd[0], ytd[1], fy[0]

@@ -45,3 +45,35 @@ Instructions (SKILL.md)
 30. Check events between the last 10-Q and the valuation date; gross vs net revenue; acquisition multiple via
     ratios "<target>" --as-of.
 31. Executive pay: the Summary Compensation Table is not reachable; say which figure was found.
+
+# Round two (three more simulated coworkers on the 12:59 build)
+
+Also from the lab: edgartools 6.4.0 needs Python 3.11; on 3.10 the pinned install fails (5.62.1 installs and the
+five commands tried work).
+
+Numbers
+40. A 16-week first quarter (Jack in the Box, most restaurants): "no year-to-date column", company dropped from
+    multiples and the workbook without a word on the sheet; financials YTD table empty; quarters and history skip it.
+41. Free cash flow leaves out capitalized software (Procore 355.5 against 285.1).
+42. Capital leases in debt for some (BWLD, Sonic) and not others (Red Robin's $8.0M).
+43. Convertible notes at carrying value, not face: say so.
+44. Statistics include 508x and 195x EV/EBITDA.
+45. owners: nan dollar values; an option exercise counted as a purchase.
+
+Flags
+46. "no debt line was found" printed for a company with debt (the note is about an older year).
+47. Two opposite interest-coverage notes on one company.
+48. "an acquisition closed" for a disposal (item 2.01 is either).
+49. A material agreement after the latest 10-Q (Bob Evans' $200M sale-leaseback) shown only as a routine 1.01.
+50. A dropped company is not named in the workbook.
+
+Finding
+51. screen: SIC 7372 returned only names starting 3 to C (the SIC listing is alphabetical and was cut at 400).
+52. search "sonic corp" led with Sonic Automotive.
+53. pack prints "Lines used for EV" twice.
+
+Instructions
+54. SaaS metrics (gross margin, SBC, FCF less SBC, deferred revenue, RPO): where each is.
+55. Leases before 2019: "operating lease", "rent"; 53-week: search "53 weeks" and "53-week".
+56. Debt / EBITDA: on the multiples sheet, live.
+57. Drop the "margins on half the set first" advice (pack on eight took 72 s).
