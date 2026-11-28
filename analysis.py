@@ -195,8 +195,14 @@ def balance_lines(df, col) -> dict:
 
     def total(stds):
         seen, vals, labs = set(), [], []
+        # a "Total ..." line under a standard concept replaces its parts (AEP's "Total Short-term Debt" had been
+        # added to the short-term lines it totals)
+        totals = {r.get("standard_concept") for _, r in df.iterrows()
+                  if str(r.get("label", "")).strip().lower().startswith("total") and r.get("standard_concept") in stds}
         for _, r in df.iterrows():
             if set(stds) & debt_stds and r.get("standard_concept") in debt_stds and leases_only(r):
+                continue
+            if r.get("standard_concept") in totals and not str(r.get("label", "")).strip().lower().startswith("total"):
                 continue
             if r.get("standard_concept") in stds and r["concept"] not in seen and is_num(r.get(col)):
                 seen.add(r["concept"])
@@ -215,7 +221,11 @@ def balance_lines(df, col) -> dict:
                  if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and r.get(col) > 0
                  and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
                                r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
-                 and not re.search(r"(?i)interest|fairvalue|issuance|repayment|proceeds|capitalized|liabilit|other|floorplan|floor_plan", str(r["concept"]))
+                 and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other|floorplan|floor_plan|assets", str(r["concept"]))
+                 # an asset with "Borrowings" in its name (Sun Communities' collateralized receivables) is not debt
+                 and not re.search(r"(?i)receivable", str(r.get("label", "")))
+                 # Con Edison tags its balance-sheet "LONG-TERM DEBT" line ($26.8B) with the fair-value concept
+                 and (not re.search(r"(?i)fairvalue", str(r["concept"])) or re.fullmatch(r"(?i)\s*long-term debt\s*", str(r.get("label", ""))))
                  # a lease line only when it is also debt: Kroger's kr_LongTermDebtAndFinanceLease ($15.2B) had been skipped
                  and (not re.search(r"(?i)lease", str(r["concept"])) or re.search(r"Debt", str(r["concept"]).split("_")[-1]))
                  and not re.search(r"(?i)floor ?plan", str(r.get("label", "")))     # dealers' inventory financing (Titan Machinery): working capital
