@@ -61,7 +61,9 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
     parts.insert(0, _head(mu_md.split("\n**Notes**")[0]))
     mds.append(mu_md)
     srcs = [s for md in mds for s in workbook.sources_from_md(md)]
-    workbook.write(path, sheets, srcs)
+    basis = (f"Valuation date {as_of}: filings made public by then. " if as_of else "Latest filings. ") + \
+            "Money in millions of the reporting currency. See the Flags sheet before using a figure."
+    workbook.write(path, sheets, srcs, notes={name: basis for name in sheets})
     if mult:
         note = (f"Valuation date {as_of}: only filings made public by then. " if as_of else "Latest filings. ") + \
                "Prices: see the Price source column. Flags for each company are in the last column and on the Flags sheet."

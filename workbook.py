@@ -80,6 +80,33 @@ README = [
 ]
 
 
+def page_setup(ws, header_row: int = 1) -> None:
+    """A sheet that prints as a workpaper: landscape, one page wide, the header row repeated on every page,
+    the sheet name and page number in the footer. (A reviewer rejected sheets with no print setup.)"""
+    try:
+        ws.page_setup.orientation = "landscape"
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.print_title_rows = f"{header_row}:{header_row}"
+        ws.oddFooter.left.text = "&A"
+        ws.oddFooter.right.text = "Page &P of &N"
+        ws.oddFooter.center.text = "Source: SEC EDGAR filings (see Sources)"
+    except Exception:
+        pass
+
+
+def stamp(wb, title: str) -> None:
+    """Who made the file and when, in its properties: the workbook said only "openpyxl"."""
+    from datetime import datetime
+    try:
+        import tools
+        wb.properties.creator = f"sec-edgar skill {tools.__version__}"
+    except Exception:
+        wb.properties.creator = "sec-edgar skill"
+    wb.properties.title = title
+    wb.properties.created = datetime.now()
+
+
 def write(path: str, sheets: dict[str, list[dict]], sources: list[dict] | None = None, notes: dict[str, str] | None = None) -> str:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -133,6 +160,8 @@ def write(path: str, sheets: dict[str, list[dict]], sources: list[dict] | None =
             width = max([len(h) * 0.9] + [len(str(ws.cell(i, j).value or "")) for i in range(start + 1, min(ws.max_row, 60) + 1)])
             ws.column_dimensions[get_column_letter(j)].width = max(9, min(48, width + 2))
         ws.row_dimensions[start].height = 32
+        page_setup(ws, start)
+    stamp(wb, ", ".join(sheets))
     rm = wb.create_sheet("Read me")
     for k, v in README:
         rm.append([k, v])
@@ -277,6 +306,9 @@ def write_multiples(path: str, rows: list[dict], sources: list[dict] | None = No
     ws.append(["Blue cells are inputs: replace a price and everything recalculates. Prices must be in each company's "
                "reporting currency per share. n/m = zero or negative denominator (left out of the statistics)."])
     ws.cell(ws.max_row, 1).font = Font(italic=True, color="555555")
+    page_setup(ws, r0)
+    if not append:
+        stamp(wb, "Trading multiples")
     if sources:
         sw = wb.create_sheet("Sources")
         cols = list(dict.fromkeys(k for s in sources for k in s))
