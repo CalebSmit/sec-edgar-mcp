@@ -22,6 +22,9 @@ block. Run a whole comp set in one command, not one company at a time. When the
 user names a comp set, save it (`comps.txt`, tickers separated by commas or new
 lines) and pass the file wherever tickers go: `python scripts/sec.py margins comps.txt`.
 
+For "why did margins move, and what are the multiples": run `pack` for the workbook, then show its tables and
+its "Flags to pass on"; run `margins` when the user wants the per-company why (named lines, 8-K events, MD&A).
+
 `pack` does the whole comp set at once, in one formatted workbook with a Read me and a Sources sheet: the margin
 bridge and ratios always; with prices, a live trading-multiples sheet (change a price and every multiple and
 median recalculates); with prices now and a year ago (`TICKER=now:year_ago`), the EV bridge too:
@@ -56,9 +59,13 @@ python scripts/sec.py multiples CAT DE CNH AGCO --prices CAT=561.31,DE=471.20,CN
 
 **Valuation date.** If the user gives one (or says "as of"), pass `--as-of YYYY-MM-DD` to `margins`, `ev`,
 `ratios`, `multiples` and `pack`: only filings made public by that date are used (known or knowable), and the
-prices must be as of that date too. Without it, everything is the latest filing. `history` takes `--as-of` as
-well; for `notes`, `footnotes`, `facts` and `read`, pick the filing with `--which` (a date finds the nearest
-period). After a fiscal calendar change the output says no LTM can be built and uses the latest fiscal year:
+prices must be as of that date too. Without it, everything is the latest filing.
+
+| Respect `--as-of` | Pick the filing yourself with `--which <date or accession>` | Always latest: say so |
+|---|---|---|
+| `margins`, `ev`, `ratios`, `multiples`, `pack`, `quarters`, `history` | `notes`, `footnotes`, `facts`, `read`, `changes`, `section` | `peers`, `screen`, `profile`, `owners`, `segments` |
+
+A date in `--which` finds the nearest period (a 10-Q too, when the form is left at 10-K). After a fiscal calendar change the output says no LTM can be built and uses the latest fiscal year:
 say so, and that it may be stale against the valuation date. A ticker that is not found may belong to a company
 taken over or delisted: search for its name or the buyer.
 

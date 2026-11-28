@@ -105,7 +105,7 @@ def main() -> int:
     p = sub.add_parser("changes"); p.add_argument("ticker"); p.add_argument("section", nargs="?", default="1A"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--max", type=int, default=12)
     p = sub.add_parser("pack"); p.add_argument("tickers", nargs="+"); p.add_argument("--xlsx", default="comp_set.xlsx"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--years", type=int, default=3)
     p = sub.add_parser("multiples"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
-    p = sub.add_parser("quarters"); p.add_argument("tickers", nargs="+"); p.add_argument("--n", type=int, default=8)
+    p = sub.add_parser("quarters"); p.add_argument("tickers", nargs="+"); p.add_argument("--n", type=int, default=8); p.add_argument("--as-of")
     p = sub.add_parser("margins"); p.add_argument("tickers", nargs="+"); p.add_argument("--no-mdna", action="store_true"); p.add_argument("--xlsx"); p.add_argument("--as-of")
     p = sub.add_parser("ev"); p.add_argument("tickers", nargs="+"); p.add_argument("--prices", default=""); p.add_argument("--as-of"); p.add_argument("--xlsx")
     a = ap.parse_args()
@@ -155,7 +155,7 @@ def main() -> int:
             "peers": lambda: tools.compare_gpc_peers(a.tickers),
             "screen": lambda: __import__("screen").find_peers(a.sic, a.like, a.min_revenue, a.max_revenue, a.year, True, a.limit),
             "owners": lambda: __import__("owners").ownership(a.ticker, a.days, a.max_filings),
-            "quarters": lambda: __import__("quarters").many(a.tickers, a.n),
+            "quarters": lambda: __import__("quarters").many(a.tickers, a.n, a.as_of),
             "changes": lambda: __import__("changes").compare(a.ticker, a.section, a.form, a.which, a.max),
             "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit),
             "section": lambda: tools.get_filing_section(a.ticker, a.item, a.form, a.offset, a.max_chars),

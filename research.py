@@ -57,6 +57,12 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
         target = date.fromisoformat(w)
         near = [f for f in items if tools.period(f) and abs((date.fromisoformat(tools.period(f)) - target).days) <= 10]
         hit = sorted(near, key=lambda f: abs((date.fromisoformat(tools.period(f)) - target).days))
+    if not hit and form.upper().strip() == "10-K" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
+        # a quarter-end date with the default form: the 10-Q for it (Flowserve's 2026-06-30)
+        try:
+            return pick_filing(c, "10-Q", w)
+        except UserError:
+            pass
     if not hit:
         have = ", ".join(f"{tools.period(f)} (filed {f.filing_date})" for f in items[:8])
         raise UserError(f"No {form} of {c.name} for {w}. Recent ones: {have}.")

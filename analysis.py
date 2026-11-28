@@ -778,6 +778,7 @@ def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
             # ("Production & Precision Agriculture"). Deere's "Operating profit decreased..." meant nothing
             # without it.
             if 3 <= len(para) <= 70 and para[:1].isupper() and not para.endswith(".") and re.search(r"[A-Za-z]{3}", para) \
+                    and "%" not in para and sum(ch.isdigit() for ch in para) <= 4 \
                     and not re.search(r"(?i)months ended|in millions|^\(?\$|^page|^table of contents", para):
                 heading = para.strip(" :")
             continue
@@ -954,7 +955,7 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
                         tools.pct(ma["ebitda"]), tools.pct(mb["ebitda"]), bps(b.get("total")), top])
         cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
         bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
-        notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith("shares are the sum")]))
+        notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith(("shares are the sum", "D&A ="))]))
         data.append({"ticker": t, "company": c.name, "basis_latest": now["basis"], "basis_prior": prev["basis"],
                      "revenue_prior": ra, "revenue_latest": rb, "revenue_growth": g,
                      "ebitda_prior": prev["lines"].get("ebitda"), "ebitda_latest": now["lines"].get("ebitda"),
@@ -1148,7 +1149,7 @@ def ev_bridge(tickers: list[str], prices: dict | None = None, as_of: str | None 
         ev_ = events(c, as_of=as_of)
         if ev_:
             detail += ["8-K events in the last 13 months (acquisitions, disposals and financings move debt and cash):", ""] + [f"- {x}" for x in ev_] + [""]
-        notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith("shares are the sum")]))
+        notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith(("shares are the sum", "D&A ="))]))
         if notes:
             detail += ["Notes: " + "; ".join(notes) + ".", ""]
         for f in {x.accession_no: x for x in [now["filing"], prev["filing"]]}.values():

@@ -235,12 +235,12 @@ async def get_trading_multiples(tickers: list[str], prices: dict[str, float] | N
 
 
 @mcp.tool(annotations=READ)
-async def get_quarterly_trend(ticker: str, n: int = 8) -> str:
+async def get_quarterly_trend(ticker: str, n: int = 8, as_of: str | None = None) -> str:
     """The last n fiscal quarters (default 8): revenue, growth on the year, gross, EBIT and EBITDA margins. Q4 is
     derived (fiscal year less nine months) and marked; quarterly D&A is the difference of year-to-date figures.
     For "is the trend turning" and seasonality, which an LTM view hides."""
     import quarters
-    return await _run(quarters.quarters, ticker, n)
+    return await _run(quarters.quarters, ticker, n, as_of)
 
 
 @mcp.tool(annotations=READ)

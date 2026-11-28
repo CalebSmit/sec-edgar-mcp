@@ -170,6 +170,9 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         if not is_num(flows[e].get("da")):
             notes.add("EBITDA is blank: the cash flow statement shows no D&A line (Novartis nets it inside 'non-cash items'); "
                       "find it with notes X depreciation or facts X depreciation")
+        if is_num(flows[e].get("interest")) and is_num(b.get("debt")) and b["debt"] > 0 and flows[e]["interest"] / b["debt"] < 0.015:
+            notes.add("EBIT / interest is high because interest is under 1.5% of debt: the line may be net of interest income "
+                      "(Xylem's 57x); check notes X debt for the gross interest")
         if not is_num(flows[e].get("interest")):
             notes.add("EBIT / interest is blank: the income statement has no interest expense line (it may be netted in "
                       "other income; see notes X debt)")

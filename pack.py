@@ -14,6 +14,25 @@ import workbook
 from tools import UserError
 
 
+def _flags(md: str, notes_block: bool = False) -> list[str]:
+    """The per-company notes and bold flags of an analysis's Markdown, each prefixed with its ticker."""
+    out, ticker, in_notes = [], "", False
+    for line in md.splitlines():
+        if line.startswith("### "):
+            ticker = line[4:].split(":")[0].strip()
+        elif notes_block and line.startswith("**Notes**"):
+            in_notes = True
+        elif in_notes and line.startswith("- "):
+            out.append(line[2:])
+        elif in_notes and line.startswith(("---", "**")):
+            in_notes = False
+        elif line.startswith("**Not pro forma") or ("Notes:" in line and " vs " in line) or line.startswith("Notes: "):
+            text = line.strip("*")
+            text = text.split("Notes: ", 1)[-1] if "Notes:" in text else text
+            out.append(f"{ticker}: {text}")
+    return out
+
+
 def _head(md: str) -> str:
     """An analysis's opening tables and notes, up to the per-company detail."""
     cut = md.find("\n### ")
@@ -44,6 +63,11 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
     if mult:
         workbook.write_multiples(path, mult, append=True)
         sheets = {"Trading multiples": None, **sheets}
+    # The flags (not pro forma, P/E resting on non-operating items, mixed tags, blank cells) are what make the
+    # figures usable: printing only the tables dropped them all.
+    flags = _flags(m_md) + _flags(mu_md, notes_block=True) + _flags(r_md)
+    if flags:
+        parts.append("**Flags to pass on**\n\n" + "\n".join(f"- {x}" for x in dict.fromkeys(flags)))
     return ("\n\n".join(parts) + f"\n\n**Workbook written: {path}** (sheets: {', '.join(sheets)}, Sources; "
             f"{len({s.get('accession_number') for s in srcs})} filings). The per-company detail, the lines inside \"other "
             "operating items\" and the 8-K events are in the margins command's output: run it for the full why.")

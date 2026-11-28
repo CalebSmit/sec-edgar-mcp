@@ -35,9 +35,9 @@ def _ebit(L):
     return None
 
 
-def quarters(ticker: str, n: int = 8) -> str:
+def quarters(ticker: str, n: int = 8, as_of: str | None = None) -> str:
     c = tools.company(ticker)
-    fl = analysis._forms(c)
+    fl = analysis._forms(c, as_of=as_of)      # a valuation date: quarters filed after it were not known then
     qs = [f for f in fl if f.form.startswith("10-Q")]
     ks = [f for f in fl if f.form.startswith("10-K")]
     if not qs:
@@ -126,16 +126,16 @@ def quarters(ticker: str, n: int = 8) -> str:
     return "\n".join(out)
 
 
-def many(tickers: list[str], n: int = 8) -> str:
+def many(tickers: list[str], n: int = 8, as_of: str | None = None) -> str:
     """quarters() for each company of a comp set, one after another, with any failures listed at the end."""
     import concurrent.futures as cf
     ts = [t.strip().upper() for t in tickers if t.strip()][:15]
     if not ts:
         raise UserError("Give at least one ticker.")
     if len(ts) == 1:
-        return quarters(ts[0], n)
+        return quarters(ts[0], n, as_of)
     with cf.ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {t: ex.submit(quarters, t, n) for t in ts}
+        futs = {t: ex.submit(quarters, t, n, as_of) for t in ts}
     out, errs = [], []
     for t in ts:
         try:

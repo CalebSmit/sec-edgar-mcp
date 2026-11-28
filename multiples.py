@@ -76,7 +76,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         kind = analysis.financial_kind(c)
         ev = None if kind else mcap + (B["debt"] or 0) + (B["pref"] or 0) + (B["nci"] or 0) - (B["cash"] or 0)
         base = {"ev": ev, "mcap": mcap}
-        if is_num(L.get("disc_ops")) and L["disc_ops"] and is_num(L.get("net_income_cont")):
+        if is_num(L.get("disc_ops")) and is_num(L.get("net_income_cont")) and abs(L["disc_ops"]) > 0.02 * max(abs(L["net_income_cont"]), 1):
             notes.append(f"{t}: P/E on income from continuing operations ({money(L['net_income_cont'])}); net income including "
                          f"discontinued operations was {money(L['net_income'])}")
         ni = L.get("net_income_cont") if is_num(L.get("net_income_cont")) else L.get("net_income")
@@ -92,6 +92,8 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         for m, num, den in METRICS:
             a, b = base[num], dens[den]
             x = a / b if is_num(a) and is_num(b) and b > 0 else None
+            if den == "tangible" and is_num(b) and is_num(B.get("equity")) and B["equity"] > 0 and b < 0.15 * B["equity"]:
+                x = None      # tangible book a sliver of book (Xylem: 2,101x): n/m, as for an acquisitive industrial
             row.append(f"{x:.1f}x" if x is not None else "n/m")
             rec[m] = x
             if x is not None:
