@@ -243,6 +243,16 @@ def get_notes(ticker: str, note: str | None = None, form: str | None = None, whi
     if pick is None:
         raise UserError(f'No note matching "{note}". Notes: ' + "; ".join(f"{n.number} {n.title}" for n in notes))
     md = pick.to_markdown()
+    # A note whose tables did not come through: Deere's pension note printed thirty lead-ins ("The benefit plan
+    # obligations, funded status ... follow:") with nothing after them, so the funded status was not in the note
+    # that exists to state it. The note is then cut from the filing's text, each table row on a line.
+    leadins = len(re.findall(r"(?m)(follows?|following|below):\s*$", md))
+    if "|" not in md and (leadins >= 2 or (getattr(pick, "table_count", 0) or 0) >= 2):
+        alt = _note_from_text(f, pick, notes)
+        if len(alt) > len(md):
+            md = alt
+            lead += ("_This note's tables could not be laid out as tables: below is the note as plain text, each table row "
+                     "on its own line (columns in the order of the filing's column headings)._\n\n")
     if re.search(r"(?i)in thousands", md[:4000]) and not re.search(r"(?i)in millions", md[:4000]):
         # Watsco's notes are in thousands; everything else this Skill prints is in millions
         lead += "**Amounts in this note are in thousands, as the filing states them.**\n\n"
@@ -250,6 +260,32 @@ def get_notes(ticker: str, note: str | None = None, form: str | None = None, whi
     units = ("\n\n_Amounts in a note are as the filing prints them, in the units its statements use (often thousands, not "
              "millions): check the units before comparing with the millions elsewhere in these tools._")
     return f"## {c.name}: {f.form} filed {f.filing_date}\n\n{lead}{part}\n\n{nt}{units}" + source(c, f)
+
+
+def _note_from_text(f, pick, notes) -> str:
+    """The note's text from the filing's full text: from its heading to the next note's heading."""
+    try:
+        text = tools.full_text(f)
+    except Exception:
+        return ""
+    flex = lambda t: r"\s+".join(re.escape(w) for w in str(t).split())
+    head = re.compile(r"(?im)^[ \t]*(?:note\s*)?\d{0,2}[.:)]?\s*" + flex(pick.title) + r"[ \t]*$")
+    starts = [m.start() for m in head.finditer(text)]
+    if not starts:
+        return ""
+    i = notes.index(pick) if pick in notes else -1
+    nxt = notes[i + 1].title if 0 <= i < len(notes) - 1 else None
+    best = ""
+    for st in starts:      # the table of contents names the note too: the longest stretch is the note itself
+        end = len(text)
+        if nxt:
+            m = re.compile(r"(?im)^[ \t]*(?:note\s*)?\d{0,2}[.:)]?\s*" + flex(nxt) + r"[ \t]*$").search(text, st + 50)
+            if m:
+                end = m.start()
+        chunk = text[st:min(end, st + 120000)]
+        if len(chunk) > len(best):
+            best = chunk
+    return best.strip()
 
 
 # ---------- tagged figures in one filing ----------
