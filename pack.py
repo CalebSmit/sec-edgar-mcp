@@ -77,10 +77,15 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
     for md, what in ((mu_md, "the trading multiples"), (m_md, "the margin bridge")):
         block = md.split("**Not included**")
         if len(block) > 1:
-            for line in block[1].split("\n---")[0].splitlines():
+            started = False
+            for line in block[1].splitlines():
                 if line.startswith("- ") and ": " in line:
+                    started = True
                     t0, why = line[2:].split(": ", 1)
                     listed.insert(0, f"{t0}: NOT IN {what.upper()}: {why}")
+                elif started or line.strip():      # the list ends at the first line that is not an item
+                    if line.strip():
+                        break
     flags = _dedupe(listed + _flags(mu_md, notes_block=True) + [f"{t}: {n}" for t in ts for n in ratios.NOTES.get(t, [])])
     if flags:
         parts.append("**Flags to pass on**\n\n" + "\n".join(f"- {x}" for x in flags))

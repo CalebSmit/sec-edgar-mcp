@@ -36,7 +36,7 @@ if not os.environ.get("SEC_EDGAR_USER_AGENT") and (HERE / "user_agent.txt").exis
 # The sandbox is fresh each conversation: keep edgartools' cache in a writable temp folder.
 os.environ.setdefault("EDGAR_LOCAL_DATA_DIR", str(Path(os.environ.get("TMPDIR", "/tmp")) / "edgar"))
 
-PINS = "edgartools==6.4.0 openpyxl"   # the versions this skill was tested with; SKILL.md installs the same
+PINS = "edgartools==6.4.0 openpyxl"   # the versions tested; on Python 3.10 or older: pip install -q edgartools openpyxl
 
 
 def doctor() -> int:

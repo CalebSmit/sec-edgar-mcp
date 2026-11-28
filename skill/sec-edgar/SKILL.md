@@ -14,8 +14,11 @@ anything in an SEC filing.
 ## Setup (once per conversation)
 
 ```bash
-pip install -q edgartools==6.4.0 openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools==6.4.0 openpyxl
+pip install -q edgartools==6.4.0 openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools==6.4.0 openpyxl \
+  || pip install -q edgartools openpyxl || pip install -q --break-system-packages edgartools openpyxl
 ```
+
+(The pinned version needs Python 3.11 or later; on an older Python the last two install what that Python can run.)
 
 The install takes from half a minute to two minutes; tell the user it is setting up. If it or any command fails
 in a way you cannot explain, run `python scripts/sec.py doctor` and show the user its output: it says whether a
@@ -34,16 +37,19 @@ price and every multiple and median recalculates; each row names its price sourc
 debt and cash lines in EV), a Flags sheet, the margin bridge, ratios, a Read me and Sources; with prices now and
 a year ago (`TICKER=now:year_ago`), the EV bridge too:
 `python scripts/sec.py pack comps.txt --prices CAT=561.31:573.73,DE=471.20:410.15 --xlsx comp_set.xlsx`.
-Give the workbook to the user as a file to download. The first `pack` takes about 30 seconds a company: above
-five companies run `margins` on half the set first (its work is kept), then `pack` on all of it.
+Give the workbook to the user as a file to download. The first `pack` takes 15 to 30 seconds a company; if a
+time limit cuts it off, run it again (finished companies are not redone). A company the tables leave out is
+named first under "Flags to pass on" with the reason: tell the user, never present a set as complete without it.
 
 **Prices.** Filings hold no share prices. If the user gave none, run anyway (the commands fetch a close from
 Yahoo Finance's unofficial endpoint, as of the valuation date when `--as-of` is given), say in your first lines
 that the prices are unofficial and for which date, and ask for closes from the firm's licensed source to rerun.
 
-**The subject is usually private.** Build the set from SIC codes (`screen --sic 5074,5075`; add the codes next
-to the subject's, since close peers often file under a neighbouring code), read `profile` on each candidate, and
-say so when every comparable is many times the subject's size: the size adjustment is the analyst's.
+**The subject is usually private.** Build the set from SIC codes (`screen --sic 5074,5075 --min-revenue 100
+--max-revenue 3000`; add the codes next to the subject's, since close peers often file under a neighbouring
+code), read `profile` on each candidate, and say so when every comparable is many times the subject's size: the
+size adjustment is the analyst's. For banks, insurers and REITs screen by total assets and state:
+`screen --sic 6022,6021,6035,6036 --state IA,MN,WI,IL --min-assets 500 --max-assets 2500`.
 
 ## The comp-set questions
 
@@ -65,11 +71,13 @@ python scripts/sec.py multiples CAT DE CNH AGCO --prices CAT=561.31,DE=471.20,CN
   vs multiple change. **Ask the user for prices** (now and a year ago, from Capital IQ, FactSet or Bloomberg) and
   pass them as `TICKER=now:year_ago` (numbers only, e.g. `CAT=561.31:573.73`). Without them it tries Yahoo
   Finance's unofficial endpoint and says so; never present those prices as authoritative.
-- `multiples`: the GPC table. Market cap, EV, EV / revenue, EV / EBITDA, EV / EBIT, P / E, P / B on LTM figures,
-  with high, quartiles, median, mean and low. Same price rule as `ev` (one price each: `TICKER=price`). Pass on
+- `multiples`: the GPC table. Market cap, EV, EV / revenue, EV / EBITDA, EV / EBIT, P / E, P / B, P / TBV and
+  debt / EBITDA on LTM figures, with high, quartiles, median, mean and low (a multiple over 100x is starred and
+  left out of them). Same price rule as `ev` (one price each: `TICKER=price`). Pass on
   every note: share classes, a missing debt line, EBIT built from pretax income.
-- `ratios`: LTM and fiscal years of margins, leverage, coverage, ROIC, ROE, working-capital days, CapEx, SBC,
-  shareholder returns and revenue CAGR, from the same filed statements as `margins`. Formulas print with it.
+- `ratios`: LTM and fiscal years of margins (gross, EBIT, EBITDA, FCF), leverage, coverage, ROIC, ROE, ROA,
+  working-capital days, CapEx, SBC / revenue, shareholder returns and revenue CAGR, from the same filed statements
+  as `margins`; for banks ROA, ROE, net interest income and the efficiency ratio. Formulas print with it.
 
 **Valuation date.** If the user gives one (or says "as of"), pass `--as-of YYYY-MM-DD` to `margins`, `ev`,
 `ratios`, `multiples` and `pack`: only filings made public by that date are used (known or knowable), and the
@@ -155,6 +163,14 @@ the filings (an exact phrase: try singular and plural), then `footnotes X "deale
 - *Non-recurring items for normalization:* `footnotes X "restructuring"`, `"impairment"`, `"litigation"`, and the 8-K press release's non-GAAP reconciliation (`read ... --section EX-99.1`).
 - *Executive pay, board, ownership:* `footnotes X "total compensation" --form "DEF 14A" --max 12` (the CEO pay ratio paragraph states the CEO's total; say it is the pay-ratio figure, which can differ from the Summary Compensation Table, whose rows often cannot be pulled); `owners X` (add up holders that file under several names).
 - *Guidance and outlook:* the latest 8-K item 2.02 press release, and `footnotes X "outlook"` in the 10-Q.
+- *Software and subscription companies:* gross margin, SBC / revenue and FCF (after capitalized software) are in
+  `ratios`; deferred revenue and RPO from `facts X "deferred revenue"` and `facts X "remaining performance"` (one
+  company each). FCF less SBC is your arithmetic: say so. Convertible notes are in debt at carrying value, not face.
+- *Restaurants, retailers and other 52/53-week filers:* the output flags a 53-week year when it sees one; to
+  confirm, `footnotes X "53 weeks" --form 10-K` and `"53-week"`. Before 2019 operating leases are off the balance
+  sheet: `facts X "operating lease" --form 10-K --which <year>` and `facts X "rent"` give commitments and rent.
+- *Utilities and REITs:* authorized ROE, rate base, FFO, occupancy and NOI are not tagged: `footnotes X
+  "authorized" --form 10-K`, the earnings release, or say the tool cannot supply it (it computes no cap rate).
 - *Leases, pensions, contingencies (EV adjustments):* the amounts first, from `facts X "lease liabilit"` and
   `facts X "funded status" --form 10-K` (funded status is annual); `notes X leases` / `pension` for the wording.
 - *What was paid for a deal, and the multiple:* `notes ACQUIRER acquisitions` for the consideration, then the
@@ -172,8 +188,9 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
 **Sector metrics that are not tagged** come from the earnings release (the 8-K with item 2.02, its EX-99.1):
 `read X --form 8-K --which <filed date> --section EX-99.1`, then `--offset` to page, or `footnotes X "<metric>"
 --form 8-K --which <filed date>`. Say the figure is as the company defines it, and quote the release.
-- *Banks:* tangible book value per share, NIM, efficiency ratio, CET1, ROA and ROTCE (`multiples` gives P/TBV
-  from the balance sheet). *Insurers:* combined ratio, book value per share.
+- *Banks:* `multiples` gives P/TBV, P/B and P/E; `ratios` gives ROA, ROE and the efficiency ratio from the
+  statements. NIM, CET1 and ROTCE are as the bank states them: the earnings release, or for a small bank
+  `footnotes X "net interest margin" --form 10-Q`. *Insurers:* combined ratio, book value per share.
 - *REITs:* FFO, core or adjusted FFO, AFFO where reported, occupancy, same-store NOI. The bridge's EBITDA is
   unadjusted and includes property depreciation as D&A.
 - *Brokers and other services:* organic growth and adjusted EBITDA (or EBITDAC).
@@ -189,6 +206,10 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
 - *Between the last 10-Q and the valuation date:* the flags name a deal closed after the share count, results
   released since, a merger proxy (the price is then a deal price) and a finance arm inside the debt. Pass each on.
 - *Revenue* is net of excise taxes where the statement shows both (brewers, tobacco, fuel).
+- *Is there anything newer?* `margins` and `multiples` say when results were released after the latest 10-Q
+  (the 8-K's accession is given): for a "what happened to margins" question read that release too.
+- *Shares* are the parent's basic shares on the cover page (classes added at one price; a subsidiary
+  co-registrant's are not). No options, RSUs or convertibles: say so when dilution could matter.
 - *P/E:* if the output says non-operating items are a large share of pretax income, P/E rests on a gain or
   investment income: find it (`footnotes X "gain"`) before using the multiple.
 - *The right company:* check the name in each output's heading is the one the user meant. Tickers are reused:
