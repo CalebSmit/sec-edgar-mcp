@@ -223,6 +223,10 @@ class Bridge(unittest.TestCase):
         self.assertEqual(debt([("pcar_CommercialPaperAndBankLoans", "Commercial paper and bank loans", None, [4559.1]),
                                ("us-gaap_NotesPayable", "Term notes", "LongTermDebt", [10400.0]),
                                ("us-gaap_NotesReceivableNet", "Finance and other receivables, net", None, [19521.2])]), 14959.1)
+        # Dream Finders: "and other debt" in a company concept is still debt
+        self.assertEqual(debt([("dfh_LineOfCreditFacilityAndOtherDebt", "Revolving credit facility and other borrowings", None, [1237.7]),
+                               ("us-gaap_SeniorNotes", "Senior unsecured notes, net", "LongTermDebt", [593.0]),
+                               ("us-gaap_OtherLiabilitiesNoncurrent", "Other liabilities", None, [80.0])]), 1830.7)
         # AEP: a Total line replaces its parts
         self.assertEqual(debt([("us-gaap_OtherShortTermBorrowings", "Other short-term debt", "ShortTermDebt", [300.0]),
                                ("us-gaap_ShortTermBorrowings", "Total Short-term Debt", "ShortTermDebt", [1300.0]),
@@ -678,6 +682,23 @@ class Patience(unittest.TestCase):
                 tools.patiently(lambda: (_ for _ in ()).throw(ValueError("x")))
         finally:
             time.sleep = old
+
+
+class ChargeOrIncome(unittest.TestCase):
+    """The lines named inside "other operating items" say charge or gain from the element's balance type."""
+
+    def test_gain_printed_positive_and_loss_printed_negated(self):
+        import analysis
+        df = pd.DataFrame([
+            {"concept": "us-gaap_GainLossOnSaleOfProperties", "label": "Gains on dispositions", "balance": "credit", "preferred_sign": 1.0},
+            {"concept": "us-gaap_GainLossOnDispositionOfAssets", "label": "Loss on sale of business", "balance": "credit", "preferred_sign": -1.0},
+            {"concept": "us-gaap_RestructuringCharges", "label": "Restructuring", "balance": "debit", "preferred_sign": 1.0},
+            {"concept": "x_NoInfo", "label": "Other", "balance": None, "preferred_sign": None}])
+        sg = analysis.charge_signs(df, 1.0)
+        self.assertEqual(sg["us-gaap_GainLossOnSaleOfProperties"] * 929.7, -929.7)      # Prologis: income, was "charge"
+        self.assertEqual(sg["us-gaap_GainLossOnDispositionOfAssets"] * 123.9, 123.9)     # Flowserve: a loss, printed positive
+        self.assertEqual(sg["us-gaap_RestructuringCharges"] * 50.0, 50.0)
+        self.assertNotIn("x_NoInfo", sg)
 
 
 class FormerFilerTests(unittest.TestCase):

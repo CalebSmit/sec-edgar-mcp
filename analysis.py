@@ -445,7 +445,8 @@ def balance_lines(df, col) -> dict:
                                r"ConvertibleNotes|DebtNoncurrent|DebtCurrent|CommercialPaper|BankLoans?|Lines? ?OfCredit|"
                                r"RevolvingCredit|Debentures|ShortTermDebt|MortgagesPayable|MortgageNotes|TermNotes)",
                                str(r["concept"]).split("_")[-1])   # (PACCAR's pcar_CommercialPaperAndBankLoans, $4.6B)
-                 and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other|floorplan|floor_plan|assets", str(r["concept"]))
+                 # ("other" as in OtherLiabilities, not Dream Finders' dfh_LineOfCreditFacilityAndOtherDebt, $1.2B)
+                 and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other(?!debt|borrowings|notes|loans)|floorplan|floor_plan|assets", str(r["concept"]))
                  # an asset with "Borrowings" in its name (Sun Communities' collateralized receivables) is not debt
                  and not re.search(r"(?i)receivable", str(r.get("label", "")))
                  # Con Edison tags its balance-sheet "LONG-TERM DEBT" line ($26.8B) with the fair-value concept
@@ -785,7 +786,7 @@ def snapshot(c, f, all_filings) -> dict:
         is_rows = [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()]
         o = orientation(inc, icol)
         vals = {r["concept"]: r.get(icol) for _, r in inc.iterrows()}
-        between = {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
+        between = {cpt: (lab, charge_signs(inc, o).get(cpt, o) * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
         lines["da"], da_lab = da_line(cfs, ccol)
         basis = f"FY ended {icol[:10]}"
         prev_k = next((x for x in all_filings if x.form.startswith(tools.ANNUAL) and str(x.filing_date) < str(f.filing_date)), None)
@@ -887,8 +888,9 @@ def snapshot(c, f, all_filings) -> dict:
         z = lambda v: v if is_num(v) else 0.0
         ok_, oq = orientation(kinc, kcol), orientation(inc, qi[0])
         between = {}
+        sk, sq = charge_signs(kinc, ok_), charge_signs(inc, oq)
         for cpt, lab in range_rows(kinc) + range_rows(inc):
-            between[cpt] = (lab, ok_ * z(kmap.get(cpt)) + oq * (z(qcur.get(cpt)) - z(qpri.get(cpt))))
+            between[cpt] = (lab, sk.get(cpt, ok_) * z(kmap.get(cpt)) + sq.get(cpt, oq) * (z(qcur.get(cpt)) - z(qpri.get(cpt))))
         fy_c, fl_lab = da_line(kcf, kccol)
         cur_c, da_lab = da_line(cfs, qc[0])
         pri_c, _ = da_line(pcf, pc_col)
@@ -977,6 +979,10 @@ def financial_kind(c) -> str:
         return "bank" if _balance_sheet_heavy(c) else ""
     if 6000 <= sic <= 6199:
         return "bank"
+    if sic == 6798:
+        # REITs: an equity REIT is an operating business (Prologis pays 11% of revenue in interest, Realty Income
+        # 20%); a mortgage REIT funds a portfolio of loans (Rithm 33%, Starwood 69%) and has no EBITDA to speak of.
+        return "bank" if _balance_sheet_heavy(c, assets_x=None, interest_share=0.30) else ""
     # 6324 is managed care (UnitedHealth, Elevance, Cigna): priced on EBITDA and earnings like an operating company
     # 6411 is agents and brokers (Gallagher, Brown & Brown, Aon), priced on EBITDA like any service business
     if 6311 <= sic <= 6399 and sic != 6324:
@@ -987,7 +993,7 @@ def financial_kind(c) -> str:
 _HEAVY: dict = {}
 
 
-def _balance_sheet_heavy(c) -> bool:
+def _balance_sheet_heavy(c, assets_x: float | None = 10.0, interest_share: float = 0.08) -> bool:
     """True when total assets exceed ten times revenue or interest expense exceeds 8% of revenue in the newest
     annual report (Goldman 34x, Schwab 24x, Raymond James 13% interest; T. Rowe 2x and 0%). Unknown counts as
     heavy: refusing EBITDA is the safe mistake."""
@@ -1002,7 +1008,7 @@ def _balance_sheet_heavy(c) -> bool:
                 L = income_lines(st["inc"], icol)
                 rev, assets, interest = L.get("revenue"), _std(st["bs"], bcol, "Assets"), L.get("interest")
                 if is_num(rev) and rev > 0 and is_num(assets):
-                    heavy = assets > 10 * rev or (is_num(interest) and abs(interest) > 0.08 * rev)
+                    heavy = (assets_x is not None and assets > assets_x * rev) or (is_num(interest) and abs(interest) > interest_share * rev)
         except Exception:
             heavy = True
         _HEAVY[key] = heavy
@@ -1102,7 +1108,7 @@ def _to_year_to_date(latest, now, prev) -> None:
         o = orientation(inc, icol)
         vals = {r["concept"]: r.get(icol) for _, r in inc.iterrows()}
         made.append((L, [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()],
-                     {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}, str(icol)[:10]))
+                     {cpt: (lab, charge_signs(inc, o).get(cpt, o) * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}, str(icol)[:10]))
     span = f"{months} months" if months else "year to date"
     for snap, (L, rows, between, end) in zip((now, prev), made):
         snap["lines"], snap["is_rows"], snap["between"] = L, rows, between
@@ -1136,7 +1142,7 @@ def _recast_annual(latest, prev) -> bool:
     vals = {r["concept"]: r.get(icol) for _, r in inc.iterrows()}
     prev["lines"] = lines
     prev["is_rows"] = [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()]
-    prev["between"] = {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
+    prev["between"] = {cpt: (lab, charge_signs(inc, o).get(cpt, o) * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
     return True
 
 
@@ -1316,6 +1322,23 @@ NAMED = {"Revenue", "CostOfGoodsAndServicesSold", "SellingGeneralAndAdminExpense
          "CostsSubtotal", "OperatingIncomeLoss", "GrossProfit"}
 
 
+def charge_signs(df, default: float) -> dict:
+    """concept -> the factor that turns the printed number into a charge (positive) or income (negative).
+
+    XBRL says what each line is: a debit-balance element is an expense, a credit-balance one income, and
+    preferred_sign says whether the statement prints it negated. Guessing from the statement's general
+    orientation called Prologis' gains on property sales "charges" (they are printed positive, like its costs).
+    Lines without that information fall back to the statement's orientation."""
+    out = {}
+    if df is None or "balance" not in df.columns or "preferred_sign" not in df.columns:
+        return out
+    for _, r in df.iterrows():
+        bal, ps = str(r.get("balance")), r.get("preferred_sign")
+        if bal in ("debit", "credit") and ps in (1, -1, 1.0, -1.0):
+            out[r["concept"]] = float(ps) if bal == "debit" else -float(ps)
+    return out
+
+
 def range_rows(df) -> list:
     """(concept, label) for the lines between gross profit (or cost of revenue) and operating income."""
     rows = [(r["concept"], str(r.get("label")), r.get("standard_concept")) for _, r in df.iterrows()]
@@ -1348,8 +1371,8 @@ def other_items(prev: dict, now: dict, top: int = 5) -> list[str]:
         moves.append(((vb or 0) - (va or 0), lab, va, vb))
     moves.sort(key=lambda m: -abs(m[0]))
     shown = [m for m in moves[:top] if abs(m[0]) >= 1e6]
-    def word(v):     # costs are positive here, so the sign says what the line was, whatever its label says
-        return "none" if not v else f"{money(abs(v))} {'charge' if v > 0 else 'income'}"
+    def word(v):     # a charge is positive here (from the element's balance type), whatever the label says
+        return "none" if not v else f"{money(abs(v))} {'charge' if v > 0 else 'income or gain'}"
     # Flowserve's "Loss on sale of business" came through as "Gain on sale of business: 123.9": the label is
     # the tag's, the sign is the filing's. The words now come from the sign.
     lines = [f"{lab}: {word(va)} -> {word(vb)} ($M)" for _, lab, va, vb in shown]
