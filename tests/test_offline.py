@@ -197,6 +197,29 @@ class Bridge(unittest.TestCase):
         b = analysis.balance_lines(cnh, "2026-09-30")
         self.assertEqual((b["debt"], b["lines"]["Debt"]), (25478.0, ["Debt"]))
 
+    def test_debt_rules_found_by_the_sweeps(self):
+        D = "2026-09-30"
+        debt = lambda rows: analysis.balance_lines(frame([D], rows), D)["debt"]
+        # Aebi Schmidt: its own concept for term loans, beside mapped lines
+        self.assertEqual(debt([("us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", "Current portion", "CurrentPortionOfLongTermDebt", [44.8]),
+                               ("aebi_LongTermDebtExcludingCurrentMaturitiesAndLoansPayable", "Long-term debt", None, [488.3])]), 533.1)
+        # FedEx: a liabilities total is not debt
+        self.assertEqual(debt([("us-gaap_LongTermDebtNoncurrent", "LT debt", "LongTermDebt", [19.0]),
+                               ("us-gaap_OtherLiabilitiesNoncurrent", "Total other long-term liabilities", None, [25.0])]), 19.0)
+        # Kroger: a lease line that is also debt counts
+        self.assertEqual(debt([("kr_LongTermDebtAndFinanceLease", "Long-term debt including finance leases", None, [15159.0])]), 15159.0)
+        # Con Edison: the debt line tagged with the fair-value concept, plainly labelled
+        self.assertEqual(debt([("us-gaap_NotesPayableCurrent", "Notes payable", "ShortTermDebt", [392.0]),
+                               ("us-gaap_LongTermDebtFairValue", "LONG-TERM DEBT", None, [26844.0])]), 27236.0)
+        # Sun Communities: an asset with Borrowings in its name; Titan: floorplan payable
+        self.assertEqual(debt([("us-gaap_UnsecuredDebt", "Unsecured debt", "LongTermDebt", [1788.4]),
+                               ("us-gaap_TransfersAccountedForAsSecuredBorrowingsAssetsCarryingAmount", "Collateralized receivables, net", None, [37.6]),
+                               ("titn_FloorplanNotesPayable", "Floorplan payable", None, [600.0])]), 1788.4)
+        # AEP: a Total line replaces its parts
+        self.assertEqual(debt([("us-gaap_OtherShortTermBorrowings", "Other short-term debt", "ShortTermDebt", [300.0]),
+                               ("us-gaap_ShortTermBorrowings", "Total Short-term Debt", "ShortTermDebt", [1300.0]),
+                               ("us-gaap_LongTermDebtNoncurrent", "Long-term debt", "LongTermDebt", [40000.0])]), 41300.0)
+
     def test_other_items_names_a_charge_that_is_gone_and_reconciles(self):
         prev = {"between": {"x_Impairment": ("Impairment charges", 370e6), "x_Eng": ("Engineering", 460e6)},
                 "lines": {"gross_profit": 2500e6, "ebit": 100e6, "sga": 1310e6, "rnd": 0}}
