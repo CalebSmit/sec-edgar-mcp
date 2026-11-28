@@ -489,6 +489,28 @@ class BuiltEbitTests(unittest.TestCase):
         self.assertTrue(e("Other expense (income), net", False))
 
 
+class OwnConceptTests(unittest.TestCase):
+    """Lines a company tags under its own concepts, which no standard concept covers (found as of 2012)."""
+
+    def test_exxon_revenue_under_its_own_tag(self):
+        import analysis
+        C = "2012-03-31 (Q1)"
+        rows = [("xom_SalesAndOtherOperatingRevenueIncludingSalesBasedTaxes", "Sales and other operating revenue", None, 119189.0),
+                ("xom_TotalRevenuesAndOtherIncome", "Total revenues and other income", None, 124053.0),
+                ("us-gaap_IncomeLossFromContinuingOperationsBeforeIncomeTaxes", "Income before income taxes", "PretaxIncomeLoss", 17515.0)]
+        df = pd.DataFrame([{"concept": c, "label": l, "standard_concept": s, C: v} for c, l, s, v in rows])
+        self.assertEqual(analysis.income_lines(df, C)["revenue"], 119189.0)
+
+    def test_paccar_depreciation_split_under_its_own_concepts(self):
+        import analysis
+        C = "2026-09-30 (YTD)"
+        rows = [("us-gaap_DepreciationDepletionAndAmortization", "Depreciation and amortization, Property, plant and equipment", "DepreciationExpense", 324.1),
+                ("pcar_DepreciationAndAmortizationOfOtherAssets", "Depreciation and amortization, Other assets", None, 307.5),
+                ("pcar_AmortizationOfDebtDiscount", "Total accumulated depreciation", None, 9999.0)]
+        df = pd.DataFrame([{"concept": c, "label": l, "standard_concept": s, C: v} for c, l, s, v in rows])
+        self.assertAlmostEqual(analysis.da_line(df, C)[0], 631.6, places=1)
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 

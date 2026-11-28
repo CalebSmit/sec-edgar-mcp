@@ -83,7 +83,8 @@ def income_lines(df, col) -> dict:
         # without it a filer with no operating income line had no EBIT at all
         for _, r in df.iterrows():
             name = str(r["concept"]).split("_")[-1]
-            if name.startswith("InterestExpense") and is_num(r.get(col)):
+            # (PACCAR: pcar_InterestAndOtherBorrowingExpense)
+            if (name.startswith("InterestExpense") or re.fullmatch(r"Interest(And\w+)?(Borrowing|Debt)\w*Expenses?", name))                     and "Income" not in name and is_num(r.get(col)):
                 L["interest"] = abs(r.get(col))
                 break
     # A company with no operating income line (Thor Industries: gross profit, SG&A, amortization, then
@@ -102,6 +103,18 @@ def income_lines(df, col) -> dict:
             elif name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
                           "OtherNonoperatingExpense") and L["other_nonop_income"] is None:
                 L["other_nonop_income"] = -v if _expense_positive(lab, name == "OtherNonoperatingExpense") else v
+    if not is_num(L.get("revenue")):
+        # The top line under the company's own concept, which no standard concept covers: Exxon's
+        # xom_SalesAndOtherOperatingRevenueIncludingSalesBasedTax left its revenue, growth and margins blank
+        # in every period before 2018. The first such row near the top of the statement, by its caption.
+        for n, (_, r) in enumerate(df.iterrows()):
+            if n >= 4:
+                break
+            lab = str(r.get("label", "")).strip()
+            if is_num(r.get(col)) and r.get(col) > 0 and str(r.get("standard_concept")) in ("", "nan", "None") and \
+                    re.match(r"(?i)(total )?(net )?(sales|revenues?)\b", lab) and not re.search(r"(?i)cost|tax(es)?$", lab):
+                L["revenue"] = r.get(col)
+                break
     if not is_num(L.get("revenue")):
         # Novartis shows net sales and other revenues with no total and no standard mapping: gross profit +
         # cost of sales is the total (42,975 + 13,699 = 56,674 = 54,532 + 2,142)
@@ -209,8 +222,18 @@ def da_line(df, col) -> tuple[float | None, str]:
     alone understated its D&A). Last resort: the first line labelled with both
     words, named in the notes so the analyst can check it.
     """
+    # Depreciation the company splits under its own concepts: PACCAR's "Equipment on operating leases and
+    # other" (pcar_DepreciationAndAmortizationOfOtherAssets, $308M) sits beside the PP&E line and was left
+    # out, understating D&A by half.
+    own = [(r[col], str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col))
+           and str(r.get("standard_concept")) in ("", "nan", "None")
+           and re.match(r"Depreciation(And|On|Of|Depletion)", str(r["concept"]).split("_")[-1])
+           and not str(r["concept"]).startswith("us-gaap")
+           and not re.search(r"(?i)^total|accumulated|financing|debt|discount", str(r.get("label", "")))]
     for _, r in df.iterrows():
         if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
+            if own:
+                return abs(r[col] + sum(v for v, _ in own)), " + ".join([str(r.get("label"))] + [lab for _, lab in own])
             return abs(r[col]), str(r.get("label"))
     # Depreciation plus amortization when depreciation is its own line. The DepreciationAmortizationCF
     # standard concept is SAP's combined IFRS line but also Flowserve's and Xylem's amortization-only
@@ -226,7 +249,7 @@ def da_line(df, col) -> tuple[float | None, str]:
              (str(r.get("standard_concept")) in ("", "nan", "None") and re.search(r"(?i)^amortization of (acquired |purchased |other )?intangible", str(r.get("label", "")))
               and not re.search(r"(?i)financing|debt|lease|non-cash", str(r.get("label", "")))))]
     if dep:
-        parts = dep + amort
+        parts = dep + own + amort
         return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
     for _, r in df.iterrows():      # IFRS filers: one combined D&A line under its own standard concept
         if r.get("standard_concept") == "DepreciationAmortizationCF" and is_num(r.get(col)) and \
@@ -737,7 +760,10 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
                         + FIN_ADVICE[kind] + ".")
     fl = _forms(c, as_of=as_of)
     if not fl:
-        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR" + (f" filed by {as_of}." if as_of else
+        raise UserError(f"{c.name} has no 10-K, 10-Q, 20-F or 40-F on EDGAR" + (
+            f" filed by {as_of}. If it existed then, it filed under an earlier registrant (Medtronic plc dates from 2015; "
+            "before that Medtronic Inc. filed, under another CIK): search the company's name for the other CIK and use that."
+            if as_of else
                         ": it does not file financial reports with the SEC (many foreign companies whose shares trade "
                         "over the counter in the US do not), so its figures must come from its own annual report."))
     latest = fl[0]
