@@ -145,6 +145,11 @@ def income_lines(df, col) -> dict:
     if not is_num(disc):
         disc = _std(df, col, "DiscontinuedOperations", biggest=False)
     L["disc_ops"] = disc if is_num(disc) else 0.0
+    tox = next((abs(r.get(col)) for _, r in df.iterrows() if is_num(r.get(col)) and (
+        str(r["concept"]).split("_")[-1] in ("CostsAndExpenses", "OperatingExpenses", "OperatingCostsAndExpenses")
+        or r.get("standard_concept") in ("TotalOperatingExpenses", "CostsSubtotal"))
+        and re.match(r"(?i)total (operating )?(costs|expenses)", str(r.get("label", "")))), None)
+    L["total_opex"] = tox
     eq = _std(df, col, "EquityMethodInvestmentIncome", biggest=False)
     L["equity_income"] = eq if is_num(eq) else 0.0      # zero when there is none, so LTM arithmetic works
     L["net_income_cont"] = L["net_income"] - L["disc_ops"] if is_num(L.get("net_income")) else None
@@ -219,6 +224,10 @@ def built_ebit(L: dict) -> tuple[float | None, str]:
         return L["op_income"], ""
     p = L.get("pretax")
     i = L.get("interest") if is_num(L.get("interest")) else L.get("net_interest_exp")
+    if not is_num(p) and is_num(L.get("revenue")) and is_num(L.get("total_opex")) and 0 < L["total_opex"] < 3 * L["revenue"]:
+        # CubeSmart: revenues, total operating expenses, then other items straight to net income. No operating
+        # income or pretax line, so it had no EBITDA at all.
+        return L["revenue"] - L["total_opex"], "no operating income line: EBIT = revenue - total operating expenses"
     if is_num(p) and not is_num(i) and L.get("no_interest_anywhere"):
         # Chevron in 2012 capitalized all its interest: no interest line on the statement or in the notes
         o = L.get("other_nonop_income")
@@ -436,6 +445,16 @@ def balance_lines(df, col) -> dict:
     # us-gaap LongTermDebt (unlike LongTermDebtNoncurrent) already includes the current portion:
     # when it is the long-term line, the current portion is not added again.
     lt_total = any(str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt" for _, r in df.iterrows())
+    if lt_total:
+        # ...unless the filer uses it for the noncurrent line: Xcel shows "Current portion of long-term debt"
+        # among current liabilities and us-gaap:LongTermDebt below the current liabilities total, and its
+        # fiscal-year debt came out 501 short.
+        idx = {id(r): i for i, r in enumerate(rows_)}
+        tot = next((i for i, r in enumerate(rows_) if r.get("standard_concept") == "CurrentLiabilitiesTotal"), None)
+        ltd = next((idx[id(r)] for r in rows_ if str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt"), None)
+        cur = next((idx[id(r)] for r in rows_ if r.get("standard_concept") == "CurrentPortionOfLongTermDebt" and is_num(r.get(col))), None)
+        if tot is not None and ltd is not None and cur is not None and cur < tot < ltd:
+            lt_total = False
     debt, dl = total(("ShortTermDebt", "LongTermDebt", "ConvertibleDebtNonCurrent") if lt_total
                      else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt", "ConvertibleDebtNonCurrent"))
     # UK-style balance sheets print liabilities as negative numbers (Diageo, AstraZeneca): debt read as -19,062
@@ -455,7 +474,7 @@ def balance_lines(df, col) -> dict:
                                r"RevolvingCredit|Debentures|ShortTermDebt|MortgagesPayable|MortgageNotes|TermNotes)",
                                str(r["concept"]).split("_")[-1])   # (PACCAR's pcar_CommercialPaperAndBankLoans, $4.6B)
                  # ("other" as in OtherLiabilities, not Dream Finders' dfh_LineOfCreditFacilityAndOtherDebt, $1.2B)
-                 and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other(?!debt|borrowings|notes|loans)|floorplan|floor_plan|assets", str(r["concept"]))
+                 and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other(?!\w*(debt|borrowings|notes|loans))|floorplan|floor_plan|assets", str(r["concept"]))
                  # an asset with "Borrowings" in its name (Sun Communities' collateralized receivables) is not debt
                  and not re.search(r"(?i)receivable", str(r.get("label", "")))
                  # Con Edison tags its balance-sheet "LONG-TERM DEBT" line ($26.8B) with the fair-value concept
@@ -478,7 +497,9 @@ def balance_lines(df, col) -> dict:
         sti, sl = total(("ShortTermInvestments",))
         if is_num(sti) and sti > 0:
             cash, cl = cash + sti, cl + sl
-    if debt is None:      # IFRS: borrowings, else financial liabilities (which can include leases and derivatives)
+    ifrs = any(str(r["concept"]).startswith("ifrs") for r in rows_)
+    if debt is None and ifrs:      # IFRS: borrowings, else financial liabilities (which can include leases and derivatives)
+        # (only for IFRS statements: a US bank's deposits had matched "interest-bearing" and were listed as debt)
         rows = [(r["concept"], r.get(col), str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col))]
         bor = [x for x in rows if re.search(r"_(Current|Noncurrent|Shortterm|Longterm)?Borrowings$|_CurrentPortionOfLongtermBorrowings$", str(x[0]))]
         fin = [x for x in rows if re.search(r"_(Current|Noncurrent)FinancialLiabilities$", str(x[0]))]
@@ -515,12 +536,24 @@ def balance_lines(df, col) -> dict:
             "lines": {"Debt": dl, "Cash": cl, "Noncontrolling interest": nl, "Preferred": pl}}
 
 
-def cover_shares(xb) -> tuple[float | None, str]:
+def _cover_facts(xb) -> list:
+    """The parent's share counts on the cover page. A combined filing lists each co-registrant's shares on a
+    Legal Entity axis: Alliant Energy's 10-Q carries its own 259.4M shares and the 13.4M and 13.2M of its
+    utility subsidiaries, which the parent owns. Adding them put its market cap 10% high and MGE Energy's 46%."""
     try:
         facts = xb.facts.query().by_concept("EntityCommonStockSharesOutstanding").execute()
     except Exception:
-        return None, ""
+        return []
     vals = [f for f in facts if is_num(f.get("numeric_value"))]
+    entity = lambda f: bool(f.get("dim_dei_LegalEntityAxis")) or "LegalEntityAxis" in str(f.get("dimension") or "")
+    own = [f for f in vals if not entity(f)]
+    if own:
+        return own
+    return [max(vals, key=lambda f: f["numeric_value"])] if vals else []      # every count is a registrant's: the parent's is the largest
+
+
+def cover_shares(xb) -> tuple[float | None, str]:
+    vals = _cover_facts(xb)
     if not vals:
         return None, ""
     latest = max(str(f.get("period_instant") or "") for f in vals)
@@ -529,11 +562,7 @@ def cover_shares(xb) -> tuple[float | None, str]:
 
 def share_classes(xb) -> list[tuple[str, float]]:
     """Each class of common stock on the cover page, when there is more than one."""
-    try:
-        facts = xb.facts.query().by_concept("EntityCommonStockSharesOutstanding").execute()
-    except Exception:
-        return []
-    vals = [f for f in facts if is_num(f.get("numeric_value"))]
+    vals = _cover_facts(xb)
     if not vals:
         return []
     latest = max(str(f.get("period_instant") or "") for f in vals)
@@ -559,7 +588,7 @@ _ST_LOCK = threading.Lock()
 
 # The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
 # on one comp set) skips the download and parse. Bump the version when what is extracted changes.
-STATEMENTS_VERSION = 6
+STATEMENTS_VERSION = 7      # 7: co-registrants' shares are no longer added to the parent's
 
 
 def _disk(key: str):
@@ -1432,6 +1461,14 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
     f = s["filing"]
     end = as_of or date.today().isoformat()
     try:
+        age = (date.fromisoformat(end) - date.fromisoformat(str(s["period_end"])[:10])).days
+        if age > 400:      # United Bancshares' last report on EDGAR is for 2022: priced at today's price with no word
+            out.append(f"the latest report is for the period ended {s['period_end']}, {age // 30} months before "
+                       + ("the valuation date" if as_of else "today") + ": the company has stopped filing or is late, and "
+                       "these figures are too old to set against a current price")
+    except Exception:
+        pass
+    try:
         bs = statements(f)["bs"]
         bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
         fr = [abs(r.get(bcol)) for _, r in bs.iterrows() if is_num(r.get(bcol)) and
@@ -1445,6 +1482,7 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
         pass
     try:
         fl = c.get_filings(form="8-K")
+        agreements = []
         sd = str(s.get("shares_date") or "")[:10]
         for k in (list(fl.head(200 if as_of else 40)) if fl is not None and len(fl) else []):
             fd = str(k.filing_date)
@@ -1460,6 +1498,14 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
                 out.append(f"results for a later period were released on {fd} (8-K item 2.02), after the {f.form} used here: the LTM "
                            f"stops at {s['period_end']}; read the release with read --form 8-K --which {k.accession_no} --section EX-99.1")
                 break
+            if "1.01" in items and "2.02" not in items:
+                agreements.append(f"{fd} ({k.accession_no})")
+        if agreements:
+            # Bob Evans signed a $200M sale-leaseback of 145 restaurants three weeks before a valuation date:
+            # it had shown only as a routine item 1.01
+            out.append("a material agreement was filed after the latest report, before the valuation date (8-K item 1.01): "
+                       + ", ".join(agreements[:3]) + ". It may be a credit amendment or a deal that changes debt, cash or "
+                       "earnings: read it (read --form 8-K --which <accession> --section 1.01)")
     except Exception:
         pass
     try:
@@ -1563,6 +1609,11 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
         cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
         bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
         notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith(("shares are the sum", "D&A ="))]))
+        if not now["basis"].startswith("FY") or True:
+            try:      # results released since, a later agreement, a stale report (the multiples said so; margins did not)
+                notes += [n for n in context_flags(c, now, as_of) if n.startswith(("results for", "a material agreement", "the latest report"))]
+            except Exception:
+                pass
         NOTES[t] = list(notes)
         data.append({"ticker": t, "company": c.name, "basis_latest": now["basis"], "basis_prior": prev["basis"],
                      "revenue_prior": ra, "revenue_latest": rb, "revenue_growth": g,

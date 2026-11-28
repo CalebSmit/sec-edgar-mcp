@@ -51,6 +51,14 @@ def flow_lines(inc, cf, icol, ccol) -> dict:
         L["da"] = analysis.da_line(cf, ccol)[0]
         L["cfo"] = _std(cf, ccol, "NetCashFromOperatingActivities")
         L["capex"] = cost(_std(cf, ccol, "CapitalExpenses"))
+        # Software a company builds and capitalizes is capital spending too: Procore's free cash flow was
+        # 355.5 without its 70.4 of capitalized software development, 285.1 with it.
+        soft = [abs(r.get(ccol)) for _, r in cf.iterrows() if is_num(r.get(ccol)) and r.get("standard_concept") != "CapitalExpenses"
+                and (str(r["concept"]).split("_")[-1] in ("PaymentsToDevelopSoftware", "PaymentsForSoftware", "PaymentsToAcquireSoftware")
+                     or re.search(r"(?i)capitaliz\w+ (internal[- ]use )?software|software development costs", str(r.get("label", ""))))
+                and not re.search(r"(?i)amortization|impairment|stock|share", str(r.get("label", "")))]
+        if soft:
+            L["capex"] = (L["capex"] if is_num(L["capex"]) else 0.0) + sum(soft)
         L["dividends"] = cost(_std(cf, ccol, "CommonDividendsPaid"))
         L["buybacks"] = _std(cf, ccol, "EquityExpenseIncome(BuybackIssued)")     # net of issuance; negative = cash out
         L["sbc"] = _std(cf, ccol, "StockBasedCompensationCF")
@@ -169,6 +177,8 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         if not is_num(flows[e].get("da")):
             notes.add("EBITDA is blank: the cash flow statement shows no D&A line (Novartis nets it inside 'non-cash items'); "
                       "find it with notes X depreciation or facts X depreciation")
+        if e != ends[0]:
+            continue      # "no debt line was found" had been printed for a company with debt: it was about a year long past
         if is_num(flows[e].get("interest")) and is_num(b.get("debt")) and b["debt"] > 0 and flows[e]["interest"] / b["debt"] < 0.015                 and (_ebit(flows[e])[0] or 0) > 0:      # (it had printed beside Craft Brew Alliance's -5.0x)
             notes.add("EBIT / interest is high because interest is under 1.5% of debt: the line may be net of interest income "
                       "(Xylem's 57x); check notes X debt for the gross interest")
@@ -234,7 +244,7 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
 
 
 FORMULAS = ("EBITDA = EBIT (operating income as reported) + D&A from the cash flow statement, unadjusted. FCF = cash from "
-            "operations - CapEx. Debt = short-term debt + current portion + long-term debt from the balance sheet (no leases). "
+            "operations - CapEx (purchases of property and equipment plus capitalized software). Debt = short-term debt + current portion + long-term debt from the balance sheet (no leases). "
             "ROIC = EBIT x (1 - effective tax rate, kept within 0-50%) / (debt + equity - cash), on period-end balances. "
             "ROE = net income / period-end equity. DSO = receivables / revenue x 365; DIO and DPO use cost of revenue "
             "(period-end balances; LTM uses the latest quarter end, so a seasonal business's days can differ widely between a "

@@ -77,3 +77,16 @@ Instructions
 55. Leases before 2019: "operating lease", "rent"; 53-week: search "53 weeks" and "53-week".
 56. Debt / EBITDA: on the multiples sheet, live.
 57. Drop the "margins on half the set first" advice (pack on eight took 72 s).
+
+From the third round-two coworker (REITs, banks, utilities, one quick question):
+60. Subsidiary co-registrants' shares added to the parent's (Alliant +IPL +WPL; MGE Energy +MGE): market cap 10% and 46% high.
+61. margins does not say results were released after the latest 10-Q (multiples does).
+62. A filing three years old (United Bancshares, FY2022) priced at today's price with no flag.
+63. A US bank's deposits listed as "debt (IFRS financial liabilities)".
+64. No EBITDA where the statement has revenue, total operating expenses and D&A but no operating income or pretax line (CubeSmart).
+65. Xcel's fiscal-year debt leaves out the current portion (us-gaap LongTermDebt used for the noncurrent line).
+66. screen for banks: no total assets, no state filter; revenue meaningless.
+67. Banks: no ROA or efficiency ratio; "revenue" and margins printed that mean nothing.
+68. filings with no --form lists only 10-Ks.
+69. footnotes "FFO" matches "affordable".
+70. The pack path names search_company (an MCP tool) in a message.

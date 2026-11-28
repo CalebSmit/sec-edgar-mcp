@@ -702,6 +702,64 @@ class ChargeOrIncome(unittest.TestCase):
         self.assertNotIn("x_NoInfo", sg)
 
 
+class RoundTwoFindings(unittest.TestCase):
+    """From three more simulated analysts (restaurants in 2016, software, utilities, banks, REITs)."""
+
+    def test_co_registrants_shares_are_not_the_parents(self):
+        import analysis
+
+        class Q:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def query(self):
+                return self
+
+            def by_concept(self, _):
+                return self
+
+            def execute(self):
+                return self.rows
+
+        class XB:
+            pass
+        xb = XB()
+        xb.facts = Q([{"numeric_value": 259361652.0, "period_instant": "2026-09-30"},
+                      {"numeric_value": 13370788.0, "period_instant": "2026-09-30", "dim_dei_LegalEntityAxis": "lnt:IplMember", "dimension": "dei:LegalEntityAxis"},
+                      {"numeric_value": 13236601.0, "period_instant": "2026-09-30", "dim_dei_LegalEntityAxis": "lnt:WplMember", "dimension": "dei:LegalEntityAxis"}])
+        self.assertEqual(analysis.cover_shares(xb)[0], 259361652.0)       # Alliant: was 286.0M
+        self.assertEqual(analysis.share_classes(xb), [])
+        xb.facts = Q([{"numeric_value": 5888e6, "period_instant": "2026-10-21", "full_dimension_label": "Class of Stock: Class A"},
+                      {"numeric_value": 827e6, "period_instant": "2026-10-21", "full_dimension_label": "Class of Stock: Class B"}])
+        self.assertEqual(analysis.cover_shares(xb)[0], 6715e6)            # real share classes are still added
+
+    def test_ebit_from_total_operating_expenses(self):
+        import analysis
+        C = "2026-09-30 (YTD)"
+        cube = frame([C], [("us-gaap_Revenues", "Total revenues", "Revenue", [1145.1]),
+                           ("us-gaap_CostsAndExpenses", "Total operating expenses", "CostsSubtotal", [677.6]),
+                           ("us-gaap_NetIncomeLoss", "Net income attributable to the Company", "NetIncome", [350.0])])
+        ebit, note = analysis.built_ebit(analysis.income_lines(cube, C))
+        self.assertAlmostEqual(ebit, 467.5)
+        self.assertIn("total operating expenses", note)
+
+    def test_long_term_debt_tag_used_for_the_noncurrent_line(self):
+        import analysis
+        D = "2025-12-31"
+        xel = frame([D], [("us-gaap_LongTermDebtCurrent", "Current portion of long-term debt", "CurrentPortionOfLongTermDebt", [501.0]),
+                          ("us-gaap_LiabilitiesCurrent", "Total current liabilities", "CurrentLiabilitiesTotal", [9000.0]),
+                          ("us-gaap_LongTermDebt", "Long-term debt", "LongTermDebt", [31832.0])])
+        self.assertEqual(analysis.balance_lines(xel, D)["debt"], 32333.0)
+
+    def test_a_us_banks_deposits_are_not_debt(self):
+        import analysis
+        D = "2026-09-30"
+        bank = frame([D], [("us-gaap_InterestBearingDepositsInBanks", "Interest-bearing deposits in financial institutions", None, [60.0]),
+                           ("us-gaap_NoninterestBearingDepositLiabilities", "Noninterest-bearing checking", None, [400.0]),
+                           ("us-gaap_InterestBearingDepositLiabilities", "Interest-bearing deposits", None, [1500.0])])
+        self.assertIsNone(analysis.balance_lines(bank, D)["debt"])
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 

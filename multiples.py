@@ -120,7 +120,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         deal = [e for e in analysis.events(c, as_of=as_of) if "acquisition" in e]
         if (is_num(acq) and is_num(L.get("revenue")) and L["revenue"] and acq / L["revenue"] > 0.02) or deal:
             notes.append(f"{t}: not pro forma: " + (f"{money(acq)} ($M) paid for acquisitions in the LTM window" if is_num(acq) and acq else
-                         "an acquisition closed in the last 13 months (8-K item 2.01)") +
+                         "an acquisition or disposal closed in the last 13 months (8-K item 2.01)") +
                          "; the LTM holds the acquired business only from its closing date, while shares and balance sheet are combined")
         if B["debt"] is None and not kind:
             notes.append(f"{t}: no debt line found on the balance sheet; EV counts none.")
