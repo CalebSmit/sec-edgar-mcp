@@ -1347,7 +1347,7 @@ def events(c, days: int = 400, as_of: str | None = None) -> list[str]:
         return []
     end = date.fromisoformat(as_of) if as_of else date.today()
     since = (end - timedelta(days=days)).isoformat()
-    out = []
+    out, routine = [], []
     for f in list(fl.head(200 if as_of else 40)):
         if as_of and str(f.filing_date) > as_of:
             continue
@@ -1355,8 +1355,14 @@ def events(c, days: int = 400, as_of: str | None = None) -> list[str]:
             break
         items = [i.strip() for i in str(getattr(f, "items", "") or "").split(",") if i.strip()]
         hits = [EVENT_ITEMS[i] for i in items if i in EVENT_ITEMS]
-        if hits:
+        if hits == [EVENT_ITEMS["1.01"]]:
+            routine.append(str(f.filing_date))      # mostly credit agreements: dates only (their links were a third of the answer)
+        elif hits:
             out.append(f"{f.filing_date}: {', '.join(hits)} ([8-K]({f.homepage_url}))")
+    if routine:
+        out.append("material agreements only (item 1.01, often a credit agreement or its amendment) filed "
+                   + ", ".join(routine[:8]) + (f" and {len(routine) - 8} earlier" if len(routine) > 8 else "")
+                   + ": filings TICKER --form 8-K lists them")
     return out
 
 
