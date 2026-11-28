@@ -89,14 +89,21 @@ def doctor() -> int:
         t0 = time.time()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": agent or "sec-edgar-skill-doctor", "Accept-Encoding": "identity"})
-            with opener.open(req, timeout=20) as r:
-                r.read(2000)
-                print(f"  {host}: reachable (HTTP {r.status}, {time.time() - t0:.1f} s)")
+            with opener.open(req, timeout=8) as r:
+                head = r.read(2000).decode("utf-8", "replace")
+                if "sec.gov" in host and ("Undeclared Automated Tool" in head or "Request Rate Threshold" in head):
+                    ok = False      # the SEC's block page arrives with status 200 on some paths
+                    blocked.append(host)
+                    print(f"  {host}: answered with the SEC's block page, not data: it is throttling this address or does "
+                          "not accept the contact line; wait ten minutes")
+                else:
+                    print(f"  {host}: reachable (HTTP {r.status}, {time.time() - t0:.1f} s)")
         except urllib.error.HTTPError as e:
             ok = False
             body = e.read(1500).decode("utf-8", "replace")
             sec_block = "Request Rate Threshold" in body or "Undeclared Automated Tool" in body or "SEC.gov" in body
             why = ("the SEC refuses requests with no contact line" if not ua and "sec.gov" in host
+                   else "the SEC is limiting requests from this address; wait a minute" if e.code == 429
                    else "the SEC is throttling this address or contact line; wait ten minutes" if e.code in (403, 429) and sec_block
                    else "refused before reaching the site: the organization's network egress list does not allow this domain" if e.code in (403, 407)
                    else "the server answered with an error; try again in a few minutes")
@@ -253,23 +260,9 @@ def main() -> int:
         print(_cli(f"Not found: {e}"))
         return 2
     except Exception as e:
-        msg, kind = str(e), type(e).__name__
-        if "429" in msg or "Too Many" in msg or "rate" in msg.lower() and "limit" in msg.lower():
-            print("The SEC is limiting requests from this address (HTTP 429). Sandboxes share addresses: wait a minute "
-                  f"and run the command again, for fewer companies at a time if it repeats. (Error: {kind}: {msg[:200]})")
-        elif "403" in msg or "Forbidden" in msg:
-            # Two causes look alike: the sandbox's egress policy refusing the domain, or the SEC refusing this
-            # address or contact line (it answers 403, not 429, to a blocked user agent or an address it throttled).
-            print("sec.gov refused the request (HTTP 403). Either (1) the sandbox may not reach it: a Claude.ai Owner must "
-                  "allow www.sec.gov, data.sec.gov and efts.sec.gov under Organization settings > Capabilities > network "
-                  "egress; or (2) the SEC is throttling this address: wait ten minutes and retry. If a search command works "
-                  f"and others fail, it is (2). (Error: {kind}: {msg[:200]})")
-        elif "ConnectError" in kind or "resolve" in msg.lower() or "Proxy" in kind or "CERTIFICATE" in msg.upper():
-            print("Could not reach sec.gov from this sandbox. A Claude.ai Owner must allow www.sec.gov, data.sec.gov and "
-                  "efts.sec.gov under Organization settings > Capabilities > network egress. "
-                  f"(Error: {kind}: {msg[:300]})")
-        else:
-            print(f"Error: {type(e).__name__}: {msg[:500]}\nIf this repeats, run: python scripts/sec.py doctor")
+        text = tools.explain_error(e)
+        known = text.startswith(("The SEC", "sec.gov", "Could not reach"))
+        print(text if known else "Error: " + text)
         return 1
     sys.stdout.reconfigure(encoding="utf-8")
     print(_cli(out))

@@ -1465,15 +1465,20 @@ def _run_all(tickers, fn):
     ts = [t.strip().upper() for t in (tickers or []) if t and t.strip()][:20]
     if not ts:
         raise UserError("Give at least one ticker.")
-    results = {}
+    results, failed = {}, []
     with cf.ThreadPoolExecutor(max_workers=4) as ex:   # the SEC rate limit is shared; parsing is the slow part
         futs = {ex.submit(fn, t): t for t in ts}
         for fut in cf.as_completed(futs):
             t = futs[fut]
             try:
                 results[t] = fut.result()
-            except Exception as e:
+            except UserError as e:
                 results[t] = e
+            except Exception as e:
+                failed.append(e)
+                results[t] = RuntimeError(tools.explain_error(e))
+    if failed and len(failed) == len(ts):
+        raise failed[0]      # nothing came back at all (the network): one message for the command, and a failing exit code
     return ts, results
 
 

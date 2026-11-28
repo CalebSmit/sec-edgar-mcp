@@ -639,6 +639,23 @@ class LossCaptionTests(unittest.TestCase):
         self.assertEqual(df[C][0], -12.0)
 
 
+class ErrorMessages(unittest.TestCase):
+    """Each network failure gets the message for its own cause (lab/fault_test.sh makes a proxy fail seven ways)."""
+
+    def test_causes_are_told_apart(self):
+        import json
+        ex = tools.explain_error
+        hint = "Suggestions: a 404 means the path is wrong, a 403 from SEC usually means the identity was rejected"
+        self.assertIn("HTTP 500", ex(RuntimeError("HTTP 500 from https://efts.sec.gov/x " + hint)))      # was reported as a 403
+        self.assertIn("refused the request (HTTP 403)", ex(RuntimeError("HTTP 403 from https://www.sec.gov/x " + hint)))
+        self.assertIn("limiting requests", ex(RuntimeError("HTTP 429 from https://www.sec.gov/x")))
+        self.assertIn("did not answer in time", ex(TimeoutError("The read operation timed out")))
+        try:
+            json.loads("<html>Your Request Originated from an Undeclared Automated Tool</html>")
+        except Exception as e:
+            self.assertIn("web page instead of data", ex(e))
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 

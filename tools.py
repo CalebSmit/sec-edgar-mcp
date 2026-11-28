@@ -68,6 +68,38 @@ class UserError(Exception):
     """A problem the analyst can fix (unknown ticker, no such filing): shown as is."""
 
 
+EGRESS = ("a Claude.ai Owner must allow www.sec.gov, data.sec.gov and efts.sec.gov under Organization settings > "
+          "Capabilities > Code execution > network egress")
+
+
+def explain_error(e: Exception) -> str:
+    """What went wrong, in words a colleague can act on. One place, so a comp-set command says the same thing
+    per company as a single command does. Written against a proxy made to fail seven ways (lab/fault_test.sh):
+    a server error had been reported as a blocked domain because the library's hint text contains "403"."""
+    msg, kind = str(e), type(e).__name__
+    m = re.match(r"\s*(?:HTTP|Client error|Server error)?\s*'?(\d{3})\b", msg) or re.search(r"\bHTTP (\d{3})\b", msg)
+    status = int(m.group(1)) if m else getattr(getattr(e, "response", None), "status_code", None)
+    short = " ".join(msg.split())[:160]
+    if status == 429 or "TooManyRequests" in kind:
+        return ("The SEC is limiting requests from this address (HTTP 429). Sandboxes share addresses, so colleagues' requests "
+                "count too: wait a minute and run the command again, for fewer companies at a time if it repeats.")
+    if status == 403:
+        return ("sec.gov refused the request (HTTP 403). Either the sandbox may not reach it (" + EGRESS + "), or the SEC is "
+                "throttling this address: wait ten minutes. Run `python scripts/sec.py doctor` to see which.")
+    if status and 500 <= status < 600:
+        return (f"The SEC's server answered with an error (HTTP {status}). That is on its side: run the command again in a few "
+                "minutes.")
+    if "JSONDecodeError" in kind or "Undeclared Automated Tool" in msg or "Request Rate Threshold" in msg:
+        return ("sec.gov answered with a web page instead of data: its block page for an address it is throttling or a "
+                "contact line it does not accept. Wait ten minutes and run the command again; if it repeats, run "
+                "`python scripts/sec.py doctor`.")
+    if "Timeout" in kind or "timed out" in msg.lower():
+        return "sec.gov did not answer in time. Run the command again; if it repeats, run `python scripts/sec.py doctor`."
+    if "ConnectError" in kind or "resolve" in msg.lower() or "Proxy" in kind or "CERTIFICATE" in msg.upper() or "SSL" in kind:
+        return f"Could not reach sec.gov from this sandbox: {EGRESS}. ({kind}: {short})"
+    return f"{kind}: {msg[:400]}. If this repeats, run `python scripts/sec.py doctor`."
+
+
 # ---------- caching parsed filings ----------
 # Parsing a 10-K's XBRL takes seconds. A filing is immutable once filed, so the
 # parsed object is kept by accession number; which filing is "latest" is always
