@@ -91,7 +91,7 @@ def income_lines(df, col) -> dict:
     # "Interest expense, net" and "Other income, net" straight to pretax). Its net interest line maps to
     # NetInterestIncome, not InterestExpense, so no EBIT could be built and its EBITDA was blank; and pretax +
     # interest alone would have counted $78M of other income as operating. Both lines are kept, signed.
-    L["net_interest_exp"], L["other_nonop_income"] = None, None
+    L["net_interest_exp"], L["other_nonop_income"], L["interest_noted"] = None, None, 0.0
     if not is_num(L.get("op_income")):
         for _, r in df.iterrows():
             name, v, lab = str(r["concept"]).split("_")[-1], r.get(col), str(r.get("label", ""))
@@ -103,6 +103,12 @@ def income_lines(df, col) -> dict:
             elif name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
                           "OtherNonoperatingExpense") and L["other_nonop_income"] is None:
                 L["other_nonop_income"] = -v if _expense_positive(lab, name == "OtherNonoperatingExpense") else v
+    if not is_num(L.get("op_income")) and not is_num(L.get("interest")) and not is_num(L.get("net_interest_exp")):
+        by = _note_values(df, col)
+        hit = next((by[n][1] for n in INTEREST_NOTE if n in by), None)
+        if is_num(hit):
+            L["interest"], L["interest_noted"] = abs(hit), 1.0
+    L["no_interest_anywhere"] = 1.0 if not is_num(L.get("op_income")) and not is_num(L.get("interest"))         and not is_num(L.get("net_interest_exp")) and getattr(df, "attrs", {}).get("accession") else 0.0
     if not is_num(L.get("revenue")):
         # The top line under the company's own concept, which no standard concept covers: Exxon's
         # xom_SalesAndOtherOperatingRevenueIncludingSalesBasedTax left its revenue, growth and margins blank
@@ -156,12 +162,19 @@ def built_ebit(L: dict) -> tuple[float | None, str]:
         return L["op_income"], ""
     p = L.get("pretax")
     i = L.get("interest") if is_num(L.get("interest")) else L.get("net_interest_exp")
+    if is_num(p) and not is_num(i) and L.get("no_interest_anywhere"):
+        # Chevron in 2012 capitalized all its interest: no interest line on the statement or in the notes
+        o = L.get("other_nonop_income")
+        return p - (o if is_num(o) else 0.0), ("no operating income line and no interest expense anywhere in the filing: "
+                                               "EBIT = pretax income" + (" - other non-operating income (expense)" if is_num(o) and o else "")
+                                               + " (any interest is still deducted)")
     if not is_num(p) or not is_num(i):
         return None, ""
+    src = " (interest as tagged in the notes: the income statement has no interest line)" if L.get("interest_noted") else ""
     if is_num(L.get("other_nonop_income")) and L["other_nonop_income"]:
         return p + i - L["other_nonop_income"], ("no operating income line: EBIT = pretax income + interest expense "
-                                                  "- other non-operating income (expense)")
-    return p + i, "no operating income line: EBIT = pretax income + interest expense"
+                                                  "- other non-operating income (expense)" + src)
+    return p + i, "no operating income line: EBIT = pretax income + interest expense" + src
 
 
 def _income_lines(df, col) -> dict:
@@ -452,6 +465,9 @@ _FILINGS: dict = {}
 DA_NOTE = ("AdjustmentsForDepreciationAndAmortisationExpense", "DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
            "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortisationExpense")
 DA_NOTE_PAIR = ("AdjustmentsForDepreciationExpense", "AdjustmentsForAmortisationExpense")
+# Interest expense tagged in the notes, for an income statement with neither an operating income line nor an
+# interest line (Pfizer and Chevron in 2012: interest sat inside "Other deductions-net"), which left no EBIT.
+INTEREST_NOTE = ("InterestExpense", "InterestExpenseNonoperating", "InterestAndDebtExpense", "InterestExpenseDebt", "FinanceCosts")
 
 
 def _da_notes(acc: str) -> list:
@@ -468,21 +484,22 @@ def _da_notes(acc: str) -> list:
                 return rows
             for x in xb.facts.query().execute():
                 name = str(x.get("concept", "")).split(":")[-1].split("_")[-1]
-                if name in DA_NOTE + DA_NOTE_PAIR and not x.get("is_dimensioned") and x.get("period_start") \
+                if name in DA_NOTE + DA_NOTE_PAIR + INTEREST_NOTE and not x.get("is_dimensioned") and x.get("period_start") \
                         and is_num(x.get("numeric_value")):
                     rows.append([name, str(x.get("period_start"))[:10], str(x.get("period_end"))[:10], float(x.get("numeric_value"))])
         return rows
     try:
-        return tools.disk_cached("danotes", acc, make)
+        return tools.disk_cached("notefacts", acc, make)
     except Exception:
         return []
 
 
-def da_from_notes(df, col) -> tuple[float | None, str]:
+def _note_values(df, col) -> dict:
+    """{concept: (days, value)} for the period of a statement column, from the facts tagged anywhere in the filing."""
     m = re.match(r"(\d{4}-\d\d-\d\d) \((FY|YTD|Q\d)\)", str(col))
     acc = getattr(df, "attrs", {}).get("accession")
     if not m or not acc:
-        return None, ""
+        return {}
     end, kind = date.fromisoformat(m.group(1)), m.group(2)
     by = {}
     for name, ps, pe, v in _da_notes(acc):
@@ -495,6 +512,11 @@ def da_from_notes(df, col) -> tuple[float | None, str]:
             continue
         if name not in by or days > by[name][0]:      # year to date: the longest period ending that day
             by[name] = (days, v)
+    return by
+
+
+def da_from_notes(df, col) -> tuple[float | None, str]:
+    by = _note_values(df, col)
     for name in DA_NOTE:
         if name in by:
             return abs(by[name][1]), f"{name}, tagged in the notes (no D&A line on the cash flow statement)"
