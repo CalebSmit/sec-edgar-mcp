@@ -543,7 +543,28 @@ def statements(f) -> dict:
     for k in ("inc", "cf", "bs"):
         if out.get(k) is not None:
             out[k].attrs["accession"] = f.accession_no
+    unflip_losses(out.get("inc"))
     return out
+
+
+def unflip_losses(inc) -> None:
+    """Income lines as amounts of income, whatever the caption. A statement that captions a line "Net loss" or
+    "Loss from operations" prints the loss as a positive number, and the frame holds it as printed, marked
+    preferred_sign -1. Read as it stood, Paramount Gold's net loss of $4.6M was a profit and its operating
+    loss a positive EBIT: every loss-making company that words its captions that way had the wrong sign
+    (a 250-company random sample against companyfacts found them, 2026-11-28). Done once per frame."""
+    if inc is None or inc.attrs.get("losses_signed") or "preferred_sign" not in inc.columns:
+        return
+    cols = [c for c in inc.columns if tools.PERIOD_COL.match(str(c))]
+    for i, r in inc.iterrows():
+        name = str(r["concept"]).split("_")[-1]
+        # the caption up to "before"/"from", without brackets: "Net Loss Before Other Expense (Income)" is a loss line
+        cap = re.split(r"(?i) before | from | attributable | per ", re.sub(r"[(].*?[)]", " ", str(r.get("label", ""))))[0]
+        if r.get("preferred_sign") == -1 and re.search(r"IncomeLoss|ProfitLoss", name) and "Comprehensive" not in name                 and "Tax" not in name and re.search(r"(?i)loss", cap) and not re.search(r"(?i)income|earnings|profit|gain", cap):
+            for c in cols:
+                if is_num(inc.at[i, c]):
+                    inc.at[i, c] = -inc.at[i, c]
+    inc.attrs["losses_signed"] = True
 
 
 _FILINGS: dict = {}

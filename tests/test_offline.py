@@ -597,6 +597,29 @@ class SimulatedAnalystFindings(unittest.TestCase):
         self.assertEqual(analysis.da_line(whole, C)[0], 500.0)        # a true combined line is not added to
 
 
+class LossCaptionTests(unittest.TestCase):
+    """A line captioned as a loss is printed positive: it must be read as a loss."""
+
+    def test_net_loss_printed_positive(self):
+        import analysis
+        C = "2026-09-30 (Q1)"
+        df = pd.DataFrame([
+            {"concept": "us-gaap_OperatingIncomeLoss", "label": "Net Loss Before Other Expense (Income)", "standard_concept": "OperatingIncomeLoss", C: 1878027.0, "preferred_sign": -1.0},
+            {"concept": "us-gaap_NetIncomeLoss", "label": "Net Loss", "standard_concept": "NetIncome", C: 4562549.0, "preferred_sign": -1.0},
+            {"concept": "us-gaap_OperatingExpenses", "label": "Total Expenses", "standard_concept": "TotalOperatingExpenses", C: 1878027.0, "preferred_sign": 1.0},
+            {"concept": "us-gaap_IncomeTaxExpenseBenefit", "label": "Income tax benefit", "standard_concept": "IncomeTaxes", C: 5.0, "preferred_sign": -1.0}])
+        analysis.unflip_losses(df)
+        analysis.unflip_losses(df)      # twice changes nothing more
+        self.assertEqual(list(df[C]), [-1878027.0, -4562549.0, 1878027.0, 5.0])
+
+    def test_income_or_loss_captions_are_left_alone(self):
+        import analysis
+        C = "2026-09-30 (YTD)"
+        df = pd.DataFrame([{"concept": "us-gaap_NetIncomeLoss", "label": "Net income (loss)", "standard_concept": "NetIncome", C: -12.0, "preferred_sign": -1.0}])
+        analysis.unflip_losses(df)
+        self.assertEqual(df[C][0], -12.0)
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 
