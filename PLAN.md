@@ -135,3 +135,16 @@ and a test.
 - 16:33 Debt cross-check over 76 companies: two faults in the newest rule (FedEx's other liabilities taken
   for debt; lease lines), fixed. Eval 57 of 57. Final build: 14 of 14 commands in the proxied container,
   smoke test 21 tools.
+- 17:00 Fifth review (banks, brokers, REITs, foreign): Toyota's yen labelled USD (Unit_JPY), brokers treated
+  as insurers, same-day 8-Ks, Novartis' revenue, debt and interest, P/TBV for banks. Fixed.
+- 17:19 Items read from the primary document when clearly the item: 3-8x faster (six-company margins with
+  MD&A, fully cold, 117 s).
+- 17:30-18:20 Four more 40-company sweeps (small caps, mid caps, industrials and hardware, services, REITs
+  and utilities): 10-K/A amendments taken for annual reports, the year-earlier YTD column chosen by position,
+  unmapped intangibles amortization (TransDigm), Kroger's and Con Edison's debt, AEP's totals, floorplan
+  payables. Fixed, each with a test.
+- 18:40 230-company cross-check: revenue matches companyfacts exactly in 430 of 452 comparable figures,
+  operating income 369 of 389, net income 385 of 423 (net income now on one concept across LTM columns),
+  debt 168 of 192.
+- 18:53 Sixth review (the first comp set again, as of a valuation date): quarters --as-of, pack's flags,
+  P/TBV n/m for thin tangible book, low-interest flag, --which on 10-Qs. Fixed.

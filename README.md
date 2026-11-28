@@ -119,12 +119,16 @@ Example prompts in Claude.ai:
   IPO, 20-F and 40-F filers); `python eval/run.py` runs them and writes
   `eval/report.md` (57 of 57 pass). `eval/crosscheck.py` rebuilds LTM revenue,
   operating income, D&A and net income from company facts (`--debt`: total
-  debt) and flags differences; over 69 companies, 418 figures match exactly and
-  every difference left is a reference gap or a line the reference leaves out.
-  `eval/sweep.py` runs margins and ratios over 48 companies in every sector
-  (`--as-of` for a past date). `eval/sandbox_test.sh` runs the Skill in a clean
+  debt) and flags differences. Over 230 companies, where companyfacts has the
+  figure, LTM revenue matches exactly in 430 of 452 cases, operating income in
+  369 of 389, net income in 378 of 423 (the rest mostly preferred dividends and
+  noncontrolling interests, which the reference includes) and debt in 168 of
+  192 (finance leases and lines the reference leaves out). The differences left
+  were read one by one; most are recasts or the reference's own gaps.
+  `eval/sweep.py` runs margins and ratios over any list of companies (about 270
+  were swept, in every sector; `--as-of` for a past date). `eval/sandbox_test.sh` runs the Skill in a clean
   container whose only way out is a TLS-intercepting proxy (14 of 14 commands).
-- **Reviewed by five analyst passes:** agents playing an analyst (or Claude
+- **Reviewed by six analyst passes:** agents playing an analyst (or Claude
   answering one) ran comp sets in pumps, software and consumer, building-
   products distribution, small-cap specialty vehicles, and banks, brokers,
   REITs and foreign filers, with only SKILL.md to go on. Each problem they
