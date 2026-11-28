@@ -417,7 +417,9 @@ def balance_lines(df, col) -> dict:
         extra = [(r.get(col), str(r.get("label"))) for _, r in df.iterrows()
                  if str(r.get("standard_concept")) in ("", "nan", "None") and is_num(r.get(col)) and (r.get(col) > 0 or liab_neg)
                  and re.search(r"(LongTermDebt|Borrowings|NotesPayable|LoansPayable|SeniorNotes|TermLoan|CreditFacility|"
-                               r"ConvertibleNotes|DebtNoncurrent|DebtCurrent)", str(r["concept"]).split("_")[-1])
+                               r"ConvertibleNotes|DebtNoncurrent|DebtCurrent|CommercialPaper|BankLoans?|Lines? ?OfCredit|"
+                               r"RevolvingCredit|Debentures|ShortTermDebt|MortgagesPayable|MortgageNotes|TermNotes)",
+                               str(r["concept"]).split("_")[-1])   # (PACCAR's pcar_CommercialPaperAndBankLoans, $4.6B)
                  and not re.search(r"(?i)interest|issuance|repayment|proceeds|capitalized|liabilit|other|floorplan|floor_plan|assets", str(r["concept"]))
                  # an asset with "Borrowings" in its name (Sun Communities' collateralized receivables) is not debt
                  and not re.search(r"(?i)receivable", str(r.get("label", "")))

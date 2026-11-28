@@ -219,6 +219,10 @@ class Bridge(unittest.TestCase):
         self.assertEqual(debt([("us-gaap_ConvertibleDebtNoncurrent", "Convertible senior notes", "ConvertibleDebtNonCurrent", [323.9]),
                                ("us-gaap_UnsecuredLongTermDebt", "Unsecured senior notes", "LongTermDebt", [745.6]),
                                ("us-gaap_LongTermLoansPayable", "Long-term loans", "LongTermDebt", [794.0])]), 1863.5)
+        # PACCAR: commercial paper under the company's own concept, beside mapped term notes
+        self.assertEqual(debt([("pcar_CommercialPaperAndBankLoans", "Commercial paper and bank loans", None, [4559.1]),
+                               ("us-gaap_NotesPayable", "Term notes", "LongTermDebt", [10400.0]),
+                               ("us-gaap_NotesReceivableNet", "Finance and other receivables, net", None, [19521.2])]), 14959.1)
         # AEP: a Total line replaces its parts
         self.assertEqual(debt([("us-gaap_OtherShortTermBorrowings", "Other short-term debt", "ShortTermDebt", [300.0]),
                                ("us-gaap_ShortTermBorrowings", "Total Short-term Debt", "ShortTermDebt", [1300.0]),
