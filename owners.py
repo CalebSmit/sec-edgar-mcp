@@ -54,6 +54,10 @@ def insider_trades(c, days: int = 365, max_filings: int = 80) -> tuple[list, dic
                 d = by[name]
                 d["position"] = str(r.get("Position", "") or d["position"])
                 sh, val = float(r.get("Shares") or 0), float(r.get("Value") or 0)
+                if val != val or sh != sh:      # no price on the form (Procore's founder: 1.7M shares "bought", value nan)
+                    val = 0.0 if val != val else val
+                    sh = 0.0 if sh != sh else sh
+                    d["noprice"] = True
                 if code == "P":
                     d["bought"] += sh
                     d["bought_val"] += val
@@ -109,6 +113,10 @@ def ownership(ticker: str, days: int = 365, max_filings: int = 80) -> str:
         ts = sum(v["sold_val"] for _, v in trades)
         out += [md_table(["Insider", "Position", "Shares bought", "Bought ($M)", "Shares sold", "Sold ($M)", "10b5-1 plan", "Last trade"], rows), "",
                 f"Total: bought {_m(tb)} $M, sold {_m(ts)} $M."]
+        if any(v.get("noprice") for _, v in trades):
+            out += ["", "_Some rows report shares with no price (" + ", ".join(k for k, v in trades if v.get("noprice"))
+                    + "): their dollar value is not in the totals, and a 'purchase' with no price is usually an option "
+                    "exercise or a transfer, not a market purchase. Read the Form 4 before citing it._"]
     else:
         out += ["No open-market purchases or sales in the Form 4s read."]
     if other:

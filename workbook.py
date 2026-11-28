@@ -221,7 +221,7 @@ LIVE_COLS = [  # header, key in the record, kind; "=" starts a formula built per
     ("EV (M)", "=ev", "money"), ("LTM revenue (M)", "ltm_revenue", "money"), ("LTM EBITDA (M)", "ltm_ebitda", "money"),
     ("LTM EBIT (M)", "ltm_ebit", "money"), ("LTM net income (M)", "ltm_net_income", "money"), ("Book equity (M)", "book_equity", "money"),
     ("EV / Revenue", "=EV/L", "mult"), ("EV / EBITDA", "=EV/M", "mult"), ("EV / EBIT", "=EV/N", "mult"),
-    ("P / E", "=MC/O", "mult"), ("P / B", "=MC/P", "mult"),
+    ("P / E", "=MC/O", "mult"), ("P / B", "=MC/P", "mult"), ("Debt / EBITDA", "=DEBT/M", "mult"),
     # what a reviewer asks of each row: where the price came from, how old the share count is, which lines are in EV
     ("Price source", "price_source", ""), ("Shares as of", "shares_date", ""), ("Balance sheet date", "balance_sheet_date", ""),
     ("Debt lines used", "debt_lines", ""), ("Cash lines used", "cash_lines", ""), ("Flags", "flags", ""),
@@ -268,12 +268,19 @@ def write_multiples(path: str, rows: list[dict], sources: list[dict] | None = No
                            f"={col['=mcap']}{r}+N({col['debt']}{r})+N({col['pref_nci']}{r})-N({col['cash']}{r})")
             elif key.startswith("="):
                 num, den = key[1:].split("/")
-                numc = col["=ev"] if num == "EV" else col["=mcap"]
+                numc = col["=ev"] if num == "EV" else col["debt"] if num == "DEBT" else col["=mcap"]
                 denc = L({"L": 12, "M": 13, "N": 14, "O": 15, "P": 16}[den])
                 if num == "EV" and rec.get("financial"):
                     out.append('="n/m"')
                 else:
-                    out.append(f'=IF(AND(ISNUMBER({numc}{r}),ISNUMBER({denc}{r}),N({denc}{r})>0),{numc}{r}/{denc}{r},"n/m")')
+                    # over 100x (a denominator near zero) is "n/m", as in the Markdown, so the statistics skip it
+                    cap = h in ("EV / EBITDA", "EV / EBIT", "P / E")
+                    ratio = f"{numc}{r}/{denc}{r}"
+                    body = f'IF({ratio}>100,"n/m",{ratio})' if cap else f'IF({ratio}>25,"n/m",{ratio})' if num == "DEBT" else ratio
+                    if num == "DEBT" and rec.get("financial"):
+                        out.append('="n/m"')
+                    else:
+                        out.append(f'=IF(AND(ISNUMBER({numc}{r}),ISNUMBER({denc}{r}),N({denc}{r})>0),{body},"n/m")')
             else:
                 v = rec.get(key)
                 if kind in ("money", "shares") and isinstance(v, (int, float)) and v == v:

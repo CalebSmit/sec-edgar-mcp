@@ -39,7 +39,11 @@ def _q(vals: list[float], p: float) -> float:
 
 
 METRICS = [("EV / Revenue", "ev", "revenue"), ("EV / EBITDA", "ev", "ebitda"), ("EV / EBIT", "ev", "ebit"),
-           ("P / E", "mcap", "net_income"), ("P / B", "mcap", "equity"), ("P / TBV", "mcap", "tangible")]
+           ("P / E", "mcap", "net_income"), ("P / B", "mcap", "equity"), ("P / TBV", "mcap", "tangible"),
+           ("Debt / EBITDA", "debt", "ebitda")]
+# A multiple over 100x says the denominator is near zero, not that the company is worth it: Alkami's 508x and
+# Procore's 195x EV / EBITDA had made the mean of a software set 132x. Shown, marked, left out of the statistics.
+NM_ABOVE = {"EV / EBITDA": 100.0, "EV / EBIT": 100.0, "P / E": 100.0, "Debt / EBITDA": 25.0}
 
 
 def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None = None) -> tuple[str, list[dict]]:
@@ -50,7 +54,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
     on = date.fromisoformat(as_of) if as_of else date.today()
     _, res = analysis._run_all(ts, lambda t: _latest(t, as_of))
     rows, data, errors, sources, notes, used = [], [], [], [], [], []
-    yahoo = False
+    yahoo = starred = False
     vals = {m: [] for m, _, _ in METRICS}
     for t in ts:
         r = res[t]
@@ -76,7 +80,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         mcap = float(p) * s["shares"]
         kind = analysis.financial_kind(c)
         ev = None if kind else mcap + (B["debt"] or 0) + (B["pref"] or 0) + (B["nci"] or 0) - (B["cash"] or 0)
-        base = {"ev": ev, "mcap": mcap}
+        base = {"ev": ev, "mcap": mcap, "debt": None if kind else (B["debt"] or 0.0)}
         if is_num(L.get("disc_ops")) and is_num(L.get("net_income_cont")) and abs(L["disc_ops"]) > 0.02 * max(abs(L["net_income_cont"]), 1):
             notes.append(f"{t}: P/E on income from continuing operations ({money(L['net_income_cont'])}); net income including "
                          f"discontinued operations was {money(L['net_income'])}")
@@ -101,9 +105,12 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
             x = a / b if is_num(a) and is_num(b) and b > 0 else None
             if den == "tangible" and is_num(b) and is_num(B.get("equity")) and B["equity"] > 0 and b < 0.15 * B["equity"]:
                 x = None      # tangible book a sliver of book (Xylem: 2,101x): n/m, as for an acquisitive industrial
-            row.append(f"{x:.1f}x" if x is not None else "n/m")
+            high = x is not None and x > NM_ABOVE.get(m, 1e12)
+            row.append("n/m" if x is None else f"{x:.0f}x*" if high else f"{x:.1f}x")
             rec[m] = x
-            if x is not None:
+            if high:
+                starred = True
+            elif x is not None:
                 vals[m].append(x)
         pre, ebit_, intr = L.get("pretax"), L.get("ebit"), L.get("interest_eff") or L.get("interest") or 0
         if is_num(pre) and is_num(ebit_) and pre > 0 and abs(pre - (ebit_ - intr)) > 0.25 * pre:
@@ -147,6 +154,8 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
            "as in the margin bridge (EBITDA = operating income + D&A, unadjusted). Market cap and EV are in each company's "
            "reporting currency; multiples are comparable across currencies only if each price is in its own reporting "
            "currency._", ""]
+    if starred:
+        out += ["_* Over 100x (25x for debt / EBITDA): the denominator is close to zero. Shown for the record, left out of the statistics._", ""]
     if yahoo:
         out += ["**Some prices came from Yahoo Finance's unofficial endpoint.** Check them against the firm's licensed "
                 "source, or pass prices (`TICKER=price`).", ""]

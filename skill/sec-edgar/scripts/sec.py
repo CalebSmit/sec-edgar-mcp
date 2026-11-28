@@ -188,7 +188,7 @@ def main() -> int:
     p = sub.add_parser("segments"); p.add_argument("ticker"); p.add_argument("--max-chars", type=int, default=15000); p.add_argument("--offset", type=int, default=0)
     p = sub.add_parser("footnotes"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--max", type=int, default=8); p.add_argument("--which")
     p = sub.add_parser("peers"); p.add_argument("tickers", nargs="+")
-    p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--limit", type=int, default=10); p.add_argument("--before")
+    p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default=""); p.add_argument("--limit", type=int, default=10); p.add_argument("--before")
     p = sub.add_parser("section"); p.add_argument("ticker"); p.add_argument("item"); p.add_argument("--form", default="10-K"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("read"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--section"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
@@ -212,7 +212,7 @@ def main() -> int:
         if a.cmd == "pack":
             import pack
             sys.stdout.reconfigure(encoding="utf-8")
-            print(pack.pack(a.tickers, a.xlsx, _prices(a.prices), a.as_of, a.years))
+            print(_cli(pack.pack(a.tickers, a.xlsx, _prices(a.prices), a.as_of, a.years)))
             return 0
         if a.cmd in ("margins", "ev", "ratios", "multiples"):
             import analysis

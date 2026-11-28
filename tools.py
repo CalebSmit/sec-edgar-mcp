@@ -612,7 +612,15 @@ def search_company(query: str) -> str:
     former = ""
     if not cands:
         listed = listed_matches(q)
-        if listed:
+        norm = lambda x: re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip()
+        exact = [(k, n_) for k, n_ in edgar_names(q) if norm(re.sub(r"\s*\([^()]*\)\s*$", "", n_)) == norm(q)]
+        if exact and not (listed and norm(listed[0][1]) == norm(q)):
+            # the name as typed is a filer's whole name: "sonic corp" is Sonic Corp (taken over in 2018), not
+            # Sonic Automotive, the largest listed company with "sonic" in its name
+            cands = [company(str(exact[0][0]))]
+            if listed:
+                others = "\n\n**Listed companies with a similar name**\n\n" + md_table(["Ticker", "Name", "CIK"], [list(x) for x in listed])
+        elif listed:
             cands = [company(str(listed[0][2]))]
             if len(listed) > 1:
                 others = "\n\n**Other listed companies that match, largest first**\n\n" + md_table(["Ticker", "Name", "CIK"], [list(x) for x in listed[1:]])
@@ -1005,6 +1013,8 @@ def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K"
     text = full_text(f)
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     pat = re.compile(re.escape(kw).replace(r"\ ", r"[\s-]+"), re.I)
+    if kw.isupper() and kw.isalpha() and len(kw) <= 5:
+        pat = re.compile(r"\b" + re.escape(kw) + r"\b")      # an acronym as a word: "FFO" had matched "affordable"
     # A table-of-contents line ("Executive Compensation ..... 45") is not a match worth showing
     toc = re.compile(r"^.{0,120}?(\.{4,}|\s{3,})\s*\d{1,3}\s*$", re.S)
     hits = [i for i, p in enumerate(paras) if pat.search(p) and not (len(p) < 160 and toc.match(p))]

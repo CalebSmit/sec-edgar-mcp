@@ -46,6 +46,10 @@ def flow_lines(inc, cf, icol, ccol) -> dict:
     L = analysis.income_lines(inc, icol)
     cost = lambda v: abs(v) if is_num(v) else None
     L["tax"] = _std(inc, icol, "IncomeTaxes")
+    # what a bank is measured on (a simulated analyst valuing a community bank got none of them)
+    L["nii"] = analysis._concept(inc, icol, "InterestIncomeExpenseNet")
+    L["nonint_income"] = analysis._concept(inc, icol, "NoninterestIncome")
+    L["nonint_expense"] = analysis._concept(inc, icol, "NoninterestExpense")
     L["net_income"] = analysis.net_income(inc, icol)
     if cf is not None and ccol is not None:
         L["da"] = analysis.da_line(cf, ccol)[0]
@@ -84,7 +88,10 @@ def _div(a, b):
 
 
 BANK_BLANK = ("EBITDA ($M)", "EBITDA margin", "Debt / EBITDA", "Net debt / EBITDA", "EBIT / interest", "ROIC (after tax)",
-              "Gross margin", "DSO (days)", "DIO (days)", "DPO (days)", "Current ratio", "Free cash flow ($M)", "FCF margin")
+              "Gross margin", "DSO (days)", "DIO (days)", "DPO (days)", "Current ratio", "Free cash flow ($M)", "FCF margin",
+              # a bank's "revenue" tag is its fee income (Ames National: 10.1 against 87.1 of interest income), so
+              # every ratio on it printed nonsense: EBIT margin 341%, net margin 252%
+              "Revenue ($M)", "EBIT margin", "Net margin", "CapEx / revenue", "CapEx / D&A", "SBC / revenue", "Debt / equity")
 
 
 def compute(L: dict, B: dict, days: float = 365.0) -> dict:
@@ -117,6 +124,12 @@ def compute(L: dict, B: dict, days: float = 365.0) -> dict:
         "Current ratio": _div(B.get("cur_assets"), B.get("cur_liab")),
         "ROIC (after tax)": _div(nopat, invested) if is_num(invested) and invested > 0 else None,
         "ROE": _div(L.get("net_income"), eq) if is_num(eq) and eq > 0 else None,
+        "ROA": _div(L.get("net_income"), B.get("assets")) if is_num(B.get("assets")) and B["assets"] > 0 else None,
+        "Total assets ($M)": B.get("assets"),
+        "Net interest income ($M)": L.get("nii") if is_num(L.get("nonint_expense")) else None,
+        "Noninterest income ($M)": L.get("nonint_income") if is_num(L.get("nonint_expense")) else None,
+        "Efficiency ratio": _div(L.get("nonint_expense"), L["nii"] + L["nonint_income"])
+        if all(is_num(L.get(k)) for k in ("nii", "nonint_income", "nonint_expense")) and L["nii"] + L["nonint_income"] > 0 else None,
         "Effective tax rate": tax_rate,
         "DSO (days)": per_day(B.get("receivables"), L.get("revenue")),
         "DIO (days)": per_day(B.get("inventory"), L.get("cogs")),
@@ -127,7 +140,7 @@ def compute(L: dict, B: dict, days: float = 365.0) -> dict:
     }
 
 
-KIND = {"Revenue ($M)": "m", "EBITDA ($M)": "m", "Free cash flow ($M)": "m", "Debt ($M)": "m", "Cash ($M)": "m",
+KIND = {"Total assets ($M)": "m", "Net interest income ($M)": "m", "Noninterest income ($M)": "m", "Revenue ($M)": "m", "EBITDA ($M)": "m", "Free cash flow ($M)": "m", "Debt ($M)": "m", "Cash ($M)": "m",
         "Dividends + net buybacks ($M)": "m", "Debt / EBITDA": "x", "Net debt / EBITDA": "x", "EBIT / interest": "x",
         "Debt / equity": "x", "Current ratio": "x", "CapEx / D&A": "x", "DSO (days)": "d", "DIO (days)": "d", "DPO (days)": "d"}
 
@@ -246,7 +259,8 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
 FORMULAS = ("EBITDA = EBIT (operating income as reported) + D&A from the cash flow statement, unadjusted. FCF = cash from "
             "operations - CapEx (purchases of property and equipment plus capitalized software). Debt = short-term debt + current portion + long-term debt from the balance sheet (no leases). "
             "ROIC = EBIT x (1 - effective tax rate, kept within 0-50%) / (debt + equity - cash), on period-end balances. "
-            "ROE = net income / period-end equity. DSO = receivables / revenue x 365; DIO and DPO use cost of revenue "
+            "ROE = net income / period-end equity; ROA = net income / period-end total assets. Efficiency ratio (banks) = "
+            "noninterest expense / (net interest income + noninterest income), not tax-equivalent. DSO = receivables / revenue x 365; DIO and DPO use cost of revenue "
             "(period-end balances; LTM uses the latest quarter end, so a seasonal business's days can differ widely between a "
             "fiscal year-end and a quarter-end; DPO on cost of revenue runs high where that cost is mostly people, as in "
             "software). Net buybacks are repurchases net of issuance. A company with a "

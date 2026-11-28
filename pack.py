@@ -72,13 +72,19 @@ def pack(tickers: list[str], path: str = "comp_set.xlsx", prices: dict | None = 
     # The flags (not pro forma, P/E resting on non-operating items, mixed tags, blank cells) are what make the
     # figures usable: printing only the tables dropped them all.
     listed = [f"{t}: {n}" for t in ts for n in analysis.NOTES.get(t, [])]
+    # a company that is in no table must be on the Flags sheet: Jack in the Box was missing from a seven-company
+    # set and the workbook did not say so
+    for md, what in ((mu_md, "the trading multiples"), (m_md, "the margin bridge")):
+        block = md.split("**Not included**")
+        if len(block) > 1:
+            for line in block[1].split("\n---")[0].splitlines():
+                if line.startswith("- ") and ": " in line:
+                    t0, why = line[2:].split(": ", 1)
+                    listed.insert(0, f"{t0}: NOT IN {what.upper()}: {why}")
     flags = _dedupe(listed + _flags(mu_md, notes_block=True) + [f"{t}: {n}" for t in ts for n in ratios.NOTES.get(t, [])])
     if flags:
         parts.append("**Flags to pass on**\n\n" + "\n".join(f"- {x}" for x in flags))
         _flags_sheet(path, flags)
-    used = mu_md.split("**Lines used for EV")
-    if len(used) > 1:
-        parts.append("**Lines used for EV" + used[1].split("\n**")[0].rstrip())
     src = mu_md.split("**Sources (SEC EDGAR)**")
     return ("\n\n".join(parts) + f"\n\n**Workbook written: {path}** (sheets: {', '.join(sheets)}, "
             + ("Flags, " if flags else "") + f"Read me, Sources; {len({s.get('accession_number') for s in srcs})} filings). "
