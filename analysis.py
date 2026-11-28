@@ -1103,7 +1103,12 @@ ONE_TIME = re.compile(r"(?i)\b(one-time|non-?recurring|divest|loss(es)? on (the 
 AMOUNT = re.compile(r"\$\s?\d[\d,.]*\s*(million|billion|thousand)?|\d[\d,.]*\s*(million|billion)")
 
 
-def one_time_sentences(f, limit: int = 4, max_len: int = 360) -> list[str]:
+def _clip(s: str, max_len: int) -> str:
+    """Cut at a word, not inside one: a one-time item's sentence had been cut at "based on our curren [...]"."""
+    return s if len(s) <= max_len else s[:max_len].rsplit(" ", 1)[0] + " [...]"
+
+
+def one_time_sentences(f, limit: int = 4, max_len: int = 600) -> list[str]:
     """MD&A sentences naming a one-time item with an amount: what an analyst may normalize."""
     text = tools._cached("mdna:" + f.accession_no, lambda: _mdna(f))
     out, seen = [], []
@@ -1120,7 +1125,7 @@ def one_time_sentences(f, limit: int = 4, max_len: int = 360) -> list[str]:
             if any(len(words & w) / max(1, len(words | w)) > 0.6 for w in seen):
                 continue
             seen.append(words)
-            out.append(s if len(s) <= max_len else s[:max_len] + " [...]")
+            out.append(_clip(s, max_len))
             if len(out) >= limit:
                 return out
     return out
@@ -1155,7 +1160,8 @@ def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
             # without it.
             if 3 <= len(para) <= 70 and para[:1].isupper() and not para.endswith(".") and re.search(r"[A-Za-z]{3}", para) \
                     and "%" not in para and sum(ch.isdigit() for ch in para) <= 4 \
-                    and not re.search(r"(?i)months ended|in millions|^\(?\$|^page|^table of contents", para):
+                    and not re.search(r"(?i)months ended|in millions|^\(?\$|^page|^table of contents", para)                     and not re.search(r"[a-z][A-Z]|[A-Za-z]\d|\d[A-Za-z]|[=—–|]|,$", para) and len(para.split()) <= 9:
+                # (table debris read as headings: "FirstSecondThirdFourth", "Depreciation7 7 —", "NMF = Not a meaningful figure")
                 heading = para.strip(" :")
             continue
         for s in re.split(r"(?<=[.!?])\s+(?=[A-Z(])", para):
@@ -1177,7 +1183,7 @@ def driver_sentences(f, limit: int = 5, max_len: int = 420) -> list[str]:
                 continue
             seen.append(words)
             score = hits + (2 if re.search(r"margin", s, re.I) else 0) + (1 if re.search(r"\d", s) else 0)
-            body = s if len(s) <= max_len else s[:max_len] + " [...]"
+            body = _clip(s, max_len)
             if heading and heading.lower() not in s.lower():
                 body = f"**{heading}:** {body}"
             scored.append((score, n, body))
@@ -1306,6 +1312,17 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
                 out.append(f"results for a later period were released on {fd} (8-K item 2.02), after the {f.form} used here: the LTM "
                            f"stops at {s['period_end']}; read the release with read --form 8-K --which {k.accession_no} --section EX-99.1")
                 break
+    except Exception:
+        pass
+    try:
+        # An Up-C (Baldwin, Clear Secure): Class B shares stand for the partners' units, which the balance sheet
+        # shows as noncontrolling interest. Summing the classes and adding NCI counts those units twice, and
+        # net income to Class A alone understates earnings against the full share count.
+        nci, eq = s["bs"].get("nci"), s["bs"].get("equity")
+        if any("shares are the sum of" in n for n in s.get("notes", [])) and is_num(nci) and is_num(eq) and nci > 0                 and nci > 0.15 * (abs(eq) + nci):
+            out.append(f"several share classes and a large noncontrolling interest ({money(nci)} $M): if this is an Up-C, "
+                       "the Class B shares are the noncontrolling interest, so EV here counts it twice (in market cap and as "
+                       "NCI) and P/E sets income to Class A against all shares; check the equity note before using either")
     except Exception:
         pass
     try:
