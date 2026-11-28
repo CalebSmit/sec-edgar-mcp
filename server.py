@@ -78,12 +78,12 @@ async def get_gpc_business_profile(ticker: str, max_chars: int = 15000, risk_off
 
 
 @mcp.tool(annotations=READ)
-async def get_financial_statements(ticker: str, years: int = 3) -> str:
+async def get_financial_statements(ticker: str, years: int = 3, as_of: str | None = None) -> str:
     """Income statement, balance sheet and cash flow statement for the last `years` fiscal years (1 to 10), as the
     company reported them in its 10-Ks (its own line items and labels), plus year-to-date figures from the latest
     10-Q and an LTM column (fiscal year + current YTD - prior YTD) when a 10-Q is newer than the 10-K.
     USD millions except per-share figures."""
-    return await _run(tools.get_financial_statements, ticker, years)
+    return await _run(tools.get_financial_statements, ticker, years, as_of)
 
 
 @mcp.tool(annotations=READ)
@@ -114,10 +114,10 @@ async def compare_gpc_peers(tickers: list[str]) -> str:
 
 
 @mcp.tool(annotations=READ)
-async def list_filings(ticker: str, form: str = "10-K", limit: int = 10) -> str:
+async def list_filings(ticker: str, form: str = "10-K", limit: int = 10, before: str | None = None) -> str:
     """List a company's filings of one form type (10-K, 10-Q, 8-K, DEF 14A, S-1, 20-F, ...), newest first, with
     filing date, period, accession number and sec.gov link."""
-    return await _run(tools.list_filings, ticker, form, limit)
+    return await _run(tools.list_filings, ticker, form, limit, before)
 
 
 @mcp.tool(annotations=READ)

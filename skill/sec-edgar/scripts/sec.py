@@ -177,11 +177,11 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("search"); p.add_argument("query")
     p = sub.add_parser("profile"); p.add_argument("ticker"); p.add_argument("--max-chars", type=int, default=15000); p.add_argument("--risk-offset", type=int, default=0)
-    p = sub.add_parser("financials"); p.add_argument("ticker"); p.add_argument("--years", type=int, default=3)
+    p = sub.add_parser("financials"); p.add_argument("ticker"); p.add_argument("--years", type=int, default=3); p.add_argument("--as-of")
     p = sub.add_parser("segments"); p.add_argument("ticker"); p.add_argument("--max-chars", type=int, default=15000); p.add_argument("--offset", type=int, default=0)
     p = sub.add_parser("footnotes"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form", default="10-K"); p.add_argument("--max", type=int, default=8); p.add_argument("--which")
     p = sub.add_parser("peers"); p.add_argument("tickers", nargs="+")
-    p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--limit", type=int, default=10)
+    p = sub.add_parser("filings"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--limit", type=int, default=10); p.add_argument("--before")
     p = sub.add_parser("section"); p.add_argument("ticker"); p.add_argument("item"); p.add_argument("--form", default="10-K"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("read"); p.add_argument("ticker"); p.add_argument("--form", default="10-K"); p.add_argument("--which"); p.add_argument("--section"); p.add_argument("--offset", type=int, default=0); p.add_argument("--max-chars", type=int, default=15000)
     p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
@@ -232,7 +232,7 @@ def main() -> int:
         out = {
             "search": lambda: tools.search_company(a.query),
             "profile": lambda: tools.get_gpc_business_profile(a.ticker, a.max_chars, a.risk_offset),
-            "financials": lambda: tools.get_financial_statements(a.ticker, a.years),
+            "financials": lambda: tools.get_financial_statements(a.ticker, a.years, a.as_of),
             "segments": lambda: tools.get_segment_and_mda(a.ticker, a.max_chars, a.offset),
             "footnotes": lambda: tools.search_filing_footnotes(a.ticker, a.keyword, a.form, a.max, a.which),
             "read": lambda: __import__("research").read_filing(a.ticker, a.form, a.which, a.section, a.offset, a.max_chars),
@@ -246,7 +246,7 @@ def main() -> int:
             "owners": lambda: __import__("owners").ownership(a.ticker, a.days, a.max_filings),
             "quarters": lambda: __import__("quarters").many(a.tickers, a.n, a.as_of),
             "changes": lambda: __import__("changes").compare(a.ticker, a.section, a.form, a.which, a.max),
-            "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit),
+            "filings": lambda: tools.list_filings(a.ticker, a.form, a.limit, a.before),
             "section": lambda: tools.get_filing_section(a.ticker, a.item, a.form, a.offset, a.max_chars),
         }[a.cmd]()
     except tools.UserError as e:

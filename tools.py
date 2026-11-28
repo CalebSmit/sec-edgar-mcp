@@ -112,7 +112,63 @@ def edgar_names(query: str, limit: int = 6) -> list[tuple[int, str]]:
             out.append((int(h["_id"]), str(h["_source"].get("entity") or "")))
         except (KeyError, ValueError, TypeError):
             continue
+    # EDGAR lists people too (insiders file Forms 3 and 4): "kubota" led with a Mr Kubota, the company fourth
+    # and a listed company (EDGAR shows its ticker in brackets) before its subsidiaries: "john deer" led with
+    # John Deere Capital Corp
+    out.sort(key=lambda x: (not re.search(r"\([A-Z][A-Z0-9.,\- ]*\)\s*$", x[1]), not re.search(_CORP, x[1])))
     return out[:limit]
+
+
+def listed_matches(query: str, n: int = 6) -> list[tuple[str, str, int]]:
+    """Listed companies whose name holds every word of the query (as a word or the start of one), largest
+    first: the SEC's ticker file is in order of market value. "marsh" is Marsh McLennan before John Marshall
+    Bancorp. Returns (ticker, name, CIK)."""
+    from edgar.httprequests import download_json
+    words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("inc", "corp", "co", "the", "company", "ltd", "plc")]
+    if not words or len("".join(words)) < 3:
+        return []
+    try:
+        rows = list(download_json("https://www.sec.gov/files/company_tickers.json").values())
+    except Exception:
+        return []
+    out, seen = [], set()
+    for r in rows:
+        tw = re.findall(r"[a-z0-9]+", str(r["title"]).lower())
+        if r["cik_str"] not in seen and all(any(t.startswith(w) for t in tw) for w in words):
+            seen.add(r["cik_str"])
+            out.append((r["ticker"], r["title"], int(r["cik_str"])))
+            if len(out) >= n:
+                break
+    return out
+
+
+_CORP = (r"(?i)\b(inc|corp|corporation|co|company|ltd|limited|plc|llc|lp|l\.p|group|holdings?|n\.?v|s\.?a|ag|se|trust|fund|bancorp|"
+         r"bank|partners|industries|international|technologies|systems|brands|enterprises)\b\.?")
+
+
+def close_names(query: str, n: int = 5) -> list[tuple[str, str, int]]:
+    """Listed companies whose name is close to a misspelt one ("caterpiller", "john deer"): (ticker, name, CIK)."""
+    import difflib
+    from edgar.httprequests import download_json
+    try:
+        rows = list(download_json("https://www.sec.gov/files/company_tickers.json").values())
+    except Exception:
+        return []
+    strip = lambda s: re.sub(r"\s+", " ", re.sub(_CORP + r"|[^a-z0-9 ]", " ", s.lower())).strip()
+    q = strip(query)
+    if len(q) < 4:
+        return []
+    names = {}
+    for r in rows:
+        names.setdefault(strip(str(r["title"])), r)
+    keys = list(names)
+    hits = difflib.get_close_matches(q, keys, n=n, cutoff=0.78)
+    # a first word that is nearly right ("john deer" -> "deere") when the whole name is not close
+    if not hits:
+        first = {k.split(" ")[0]: k for k in keys if k}
+        for w in q.split(" "):
+            hits += [first[m] for m in difflib.get_close_matches(w, list(first), n=2, cutoff=0.85) if len(w) >= 4]
+    return [(names[k]["ticker"], names[k]["title"], int(names[k]["cik_str"])) for k in dict.fromkeys(hits)][:n]
 
 
 def company(ident: str) -> Company:
@@ -140,10 +196,21 @@ def company(ident: str) -> Company:
         if names:
             hint = (" EDGAR filers with a matching name, including companies since taken over: "
                     + "; ".join(f"{n} (CIK {k})" for k, n in names) + ". Use the CIK in place of the ticker in any command.")
-        raise UserError(f'No current SEC ticker or registrant "{ident}". A ticker leaves the SEC list when the company is '
-                        "taken over or delisted (Beacon Roofing, BECN, became part of QXO in 2025), but its filings stay "
-                        "under its CIK." + (hint or " Search for the company's full name with search_company to get its "
-                                            "CIK; fulltext finds who reported a deal."))
+        if not names and not ident.isdigit() and len(ident) > 5:
+            near = close_names(ident)
+            if len(near) == 1 or (near and " " not in ident and near[0][1].lower().startswith(ident.lower()[:4])):
+                try:      # one close name for a misspelling ("caterpiller"): use it; the output's heading shows the name
+                    c = Company(near[0][2])
+                    if not getattr(c, "not_found", False):
+                        return c
+                except Exception:
+                    pass
+            if near:
+                hint = " Close names among listed companies: " + "; ".join(f"{n} ({t})" for t, n, _ in near) + "."
+        raise UserError(f'No current SEC ticker or registrant "{ident}". Either the ticker changed (Marsh McLennan went from '
+                        "MMC to MRSH: search for the company's name to get the new one), or the company was taken over or "
+                        "delisted, in which case its filings stay under its CIK."
+                        + (hint or " Search for the company's full name with search_company to get its ticker or CIK."))
     return c
 
 
@@ -489,6 +556,17 @@ def search_company(query: str) -> str:
     others, warn = "", ""
     former = ""
     if not cands:
+        listed = listed_matches(q)
+        if listed:
+            cands = [company(str(listed[0][2]))]
+            if len(listed) > 1:
+                others = "\n\n**Other listed companies that match, largest first**\n\n" + md_table(["Ticker", "Name", "CIK"], [list(x) for x in listed[1:]])
+            names = edgar_names(q)
+            extra = [[n_, k] for k, n_ in names if k != listed[0][2]]
+            if extra:
+                former = ("\n\n**Other EDGAR filers with a matching name (subsidiaries, former companies, people; a CIK works "
+                          "in place of a ticker)**\n\n" + md_table(["Name", "CIK"], extra))
+    if not cands:
         res = find_company(q, top_n=8)
         names = edgar_names(q)
         if names:
@@ -499,6 +577,10 @@ def search_company(query: str) -> str:
                 cands = [company(str(names[0][0]))]
                 res = None
             else:
+                near = close_names(q)
+                if near:
+                    raise UserError(f'Nothing on EDGAR is named "{q}". Close names: ' + "; ".join(f"{n} ({t})" for t, n, _ in near)
+                                    + ". If one is the company you mean, use its ticker.")
                 raise UserError(f'Nothing on EDGAR matches "{q}". If it was a listed company, it may have been taken over or '
                                 "delisted (its ticker then leaves the SEC list): search for the company's full name or its "
                                 "buyer, or fulltext for the name to see who reported the deal.")
@@ -530,7 +612,8 @@ def search_company(query: str) -> str:
             ["Fiscal year end", fye_txt or "n/a"], ["Filer category", getattr(c, "filer_category", "") or "n/a"]]
     out = ([warn] if warn else []) + [f"## {c.name}", "", md_table(["Field", "Value"], rows), "", "**Recent filings**", ""]
     frows = []
-    for form in ("10-K", "10-Q", "8-K"):
+    ann = (annual_forms(c) or ["10-K"])[0]
+    for form in (ann, "10-Q", "8-K") if ann == "10-K" else (ann, "6-K"):
         fl = c.get_filings(form=form)
         if fl is None or not len(fl):
             frows.append([form, "none on EDGAR", "", ""])
@@ -539,6 +622,10 @@ def search_company(query: str) -> str:
             frows.append([form, str(f.filing_date), f.accession_no, f.homepage_url])
     out.append(md_table(["Form", "Filed", "Accession number", "URL"], frows))
     if not (c.tickers or []):
+        near = [x for x in close_names(q) if x[2] != int(c.cik)] if not looks_like_id else []
+        if near:      # "john deer" is Deere & Co, not the John Deere Capital Corp that EDGAR's name lookup leads with
+            former += ("\n\n**Listed companies with a close name (use the ticker if one is the company meant)**\n\n"
+                       + md_table(["Ticker", "Name", "CIK"], [list(x) for x in near]))
         out.insert(0, f"**{c.name} has no current ticker (taken over, delisted or never listed): use CIK {c.cik} in place "
                       "of a ticker; for figures as they stood then, add --as-of with the valuation date.**\n")
     return "\n".join(out) + others + former + source(c)
@@ -622,12 +709,17 @@ def _as_reported(statements: list, years: int, currency: str = "USD") -> str:
     return md_table([f"{currency} millions"] + [str(col)[:10] for col in cols], rows)
 
 
-def _ytd(c: Company, years_note: list[str]) -> str:
+def _ytd(c: Company, years_note: list[str], as_of: str | None = None) -> str:
     """Year-to-date from the latest 10-Q, plus LTM where the same line is in the 10-K."""
     try:
-        q = latest_filing(c, "10-Q")
-        k = latest_filing(c, "10-K")
-    except UserError:
+        if as_of:
+            qs = c.get_filings(form="10-Q", amendments=False).filter(filing_date=f":{as_of}")
+            ks = c.get_filings(form="10-K", amendments=False).filter(filing_date=f":{as_of}")
+            q, k = qs[0], ks[0]
+        else:
+            q = latest_filing(c, "10-Q")
+            k = latest_filing(c, "10-K")
+    except Exception:
         return ""
     if str(q.filing_date) <= str(k.filing_date):
         return f"\n\n_The latest 10-K ({k.filing_date}) is newer than the latest 10-Q, so the latest fiscal year is the LTM period._"
@@ -672,13 +764,17 @@ def _ytd(c: Company, years_note: list[str]) -> str:
     return "\n".join(out)
 
 
-def get_financial_statements(ticker: str, years: int = 3) -> str:
+def get_financial_statements(ticker: str, years: int = 3, as_of: str | None = None) -> str:
     c = company(ticker)
     years = max(1, min(int(years or 3), 10))
     forms = annual_forms(c)
     if not forms:
         raise UserError(f"{c.name} has no 10-K, 20-F or 40-F on EDGAR.")
     fl = c.get_filings(form=forms[0], amendments=False)
+    if as_of:      # a valuation date: only what was public then (a simulated analyst could not date a full statement)
+        fl = fl.filter(filing_date=f":{as_of}")
+        if fl is None or not len(fl):
+            raise UserError(f"{c.name} has no {forms[0]} filed by {as_of}.")
     # A 10-K shows three years of income and cash flow, two of balance sheet.
     need = min(len(fl), max(1, math.ceil(years / 2)), 5)
     filings = list(fl.head(need))
@@ -687,7 +783,7 @@ def get_financial_statements(ticker: str, years: int = 3) -> str:
         cur = currency_of(docs[0].financials.xb)
     except Exception:
         cur = "USD"
-    out = [f"## {c.name}: financial statements, last {years} fiscal years as reported", "",
+    out = [f"## {c.name}: financial statements, last {years} fiscal years as reported" + (f" (filings made public by {as_of})" if as_of else ""), "",
            f"From the company's own XBRL statements in its {forms[0]}s: the latest filing's lines and labels, earlier years from "
            f"earlier filings where needed (the newest figure wins if a year was restated). **{cur} millions** except per-share "
            "figures. Columns are fiscal years, labelled by the date they end.", ""]
@@ -706,7 +802,7 @@ def get_financial_statements(ticker: str, years: int = 3) -> str:
         return "\n".join(out) + source(c, filings[0], note) + (
             f"\n\n_{c.name} files {forms[0]} annual reports. Its interim reports (6-K) are usually not XBRL-tagged, so there is "
             "no YTD or LTM here: the latest fiscal year is the latest tagged period._")
-    return "\n".join(out) + source(c, filings[0], note) + _ytd(c, [])
+    return "\n".join(out) + source(c, filings[0], note) + _ytd(c, [], as_of)
 
 
 def _segment_rows(xb, concepts: list[str]) -> tuple[list[list[str]], list[str]]:
@@ -843,9 +939,17 @@ def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K"
     # A table-of-contents line ("Executive Compensation ..... 45") is not a match worth showing
     toc = re.compile(r"^.{0,120}?(\.{4,}|\s{3,})\s*\d{1,3}\s*$", re.S)
     hits = [i for i, p in enumerate(paras) if pat.search(p) and not (len(p) < 160 and toc.match(p))]
-    max_matches = max(1, min(int(max_matches or 8), 25))
+    asked = int(max_matches or 8)
+    max_matches = max(1, min(asked, 25))
     out = [f'## "{kw}" in {c.name}\'s {f.form} filed {f.filing_date}', "",
-           f"{len(hits)} paragraph(s) mention it. Showing {min(len(hits), max_matches)}, each with the paragraph before and after.", ""]
+           f"{len(hits)} paragraph(s) mention it. Showing {min(len(hits), max_matches)}, each with the paragraph before and after."
+           + (" (25 is the most one command shows: narrow the term to see the rest.)" if asked > 25 and len(hits) > 25 else ""), ""]
+    try:
+        import research
+        if f.accession_no in research.PICK_NOTES:
+            out += [research.PICK_NOTES[f.accession_no], ""]
+    except Exception:
+        pass
     shown = 0
     last_end = -1
     for i in hits:
@@ -860,6 +964,10 @@ def search_filing_footnotes(ticker: str, keyword: str, filing_type: str = "10-K"
         last_end = hi - 1
     if not hits:
         out.append("_No matches. Try a shorter or different term (for example \"impair\" rather than \"impairment charge\")._")
+        if not which and str(f.form).upper().startswith("10-K"):
+            # "Go-Private" was in Baldwin's latest 10-Q (23 paragraphs) and not in its 10-K, the default
+            out.append("_This searched the latest 10-K. Something recent may be only in the latest 10-Q (--form 10-Q) or in an "
+                       "earnings release or deal announcement (--form 8-K --which <accession from fulltext or filings>)._")
     return "\n".join(out) + source(c, f)
 
 
@@ -940,11 +1048,20 @@ def compare_gpc_peers(tickers: list[str]) -> str:
     return "\n".join(out)
 
 
-def list_filings(ticker: str, form: str = "10-K", limit: int = 10) -> str:
+def list_filings(ticker: str, form: str = "10-K", limit: int = 10, before: str | None = None) -> str:
     c = company(ticker)
     fl = c.get_filings(form=form.upper().strip()) if form else c.get_filings()
+    if (fl is None or not len(fl)) and (form or "").upper().strip() == "10-K":
+        alt = annual_forms(c)       # Kubota filed 20-Fs until 2013: "has no 10-K filings" hid them
+        if alt:
+            form = alt[0]
+            fl = c.get_filings(form=form)
     if fl is None or not len(fl):
         raise UserError(f"{c.name} has no {form} filings on EDGAR.")
+    if before:      # older filings: the 8-K for a deal in 2025, asked for in late 2026
+        fl = fl.filter(filing_date=f":{before}")
+        if fl is None or not len(fl):
+            raise UserError(f"{c.name} has no {form} filed by {before}.")
     limit = max(1, min(int(limit or 10), 50))
     heads = list(fl.head(limit))
     eightk = any(str(f.form).startswith("8-K") for f in heads)
@@ -958,7 +1075,12 @@ def list_filings(ticker: str, form: str = "10-K", limit: int = 10) -> str:
     cols = ["Form", "Filed", "Period"] + (["Items"] if eightk else []) + ["Accession number", "URL"]
     note = ("\n\n_Item 2.02 is an earnings release (read it: read --form 8-K --which <filed date> --section EX-99.1)._"
             if eightk else "")
-    return f"## {c.name}: {form or 'all'} filings, newest first\n\n" + md_table(cols, rows) + note + source(c)
+    stale = ""
+    if not before and str(heads[0].filing_date) < str(date.today().replace(year=date.today().year - 2)):
+        stale = (f"\n\n**The newest is from {heads[0].filing_date}: {c.name} no longer files this form** (deregistered, taken "
+                 "over, or reporting elsewhere). Figures after that date are not on EDGAR.")
+    return (f"## {c.name}: {form or 'all'} filings, newest first" + (f" (filed by {before})" if before else "") + "\n\n"
+            + md_table(cols, rows) + note + stale + source(c))
 
 
 EIGHT_K_ITEMS = {"1.01": "material agreement", "1.02": "agreement ended", "1.03": "bankruptcy", "1.05": "cybersecurity incident",

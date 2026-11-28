@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from datetime import date
+from datetime import date, timedelta
 
 import tools
 from tools import UserError, clean_text, company, is_num, md_table, source, window
@@ -18,6 +18,9 @@ ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 
 
 # ---------- choosing a filing ----------
+PICK_NOTES: dict = {}      # accession -> a line to print when the pick was one of several
+
+
 def pick_filing(c, form: str = "10-K", which: str | None = None):
     """The filing to read: the latest of a form, or the one named by `which`.
 
@@ -39,6 +42,15 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
     if fl is None or not len(fl):
         raise UserError(f"{c.name} has no {form} on EDGAR.")
     items = list(fl.head(60))
+    if re.fullmatch(r"\d{4}(-\d{2}-\d{2})?", w) and len(fl) > 60:
+        # An old date: Boston Beer's 8-K of 2019-05-09 is far past the 60 newest. Add the filings around it.
+        lo, hi = (f"{int(w) - 0}-01-01", f"{int(w) + 1}-12-31") if len(w) == 4 else \
+            ((date.fromisoformat(w) - timedelta(days=12)).isoformat(), (date.fromisoformat(w) + timedelta(days=100)).isoformat())
+        try:
+            have = {f.accession_no for f in items}
+            items += [f for f in fl.filter(filing_date=f"{lo}:{hi}") if f.accession_no not in have]
+        except Exception:
+            pass
     if w == "latest":
         return items[0]
     if w == "previous":
@@ -48,10 +60,17 @@ def pick_filing(c, form: str = "10-K", which: str | None = None):
     by_period = [f for f in items if str(tools.period(f) or "").startswith(w)]
     by_filed = [f for f in items if str(f.filing_date).startswith(w)]
     hit = (by_period or by_filed)
-    if len(hit) > 1 and form.upper().startswith("8-K"):
-        # several 8-Ks on one day (Huntington's dividend and its earnings release): the earnings release first.
-        # An 8-K's period is its event date, so the same-day ones match by period, not only by filing date.
+    if form.upper().startswith("8-K") and len(w) == 10:
+        # An 8-K's period is its event date and it is filed days later: a date means either (the margin
+        # bridge prints filing dates). Several on one day (CNH's earnings release and a notes offering): the
+        # earnings release first, and the others are named so a wrong pick is visible.
+        hit = list({f.accession_no: f for f in by_period + by_filed}.values())
         hit = sorted(hit, key=lambda f: "2.02" not in str(getattr(f, "items", "") or ""))
+        if len(hit) > 1:
+            PICK_NOTES[hit[0].accession_no] = (
+                f"_{len(hit)} 8-Ks match {w}. This is {hit[0].accession_no} (items {getattr(hit[0], 'items', '') or 'n/a'}). The other"
+                + ("s" if len(hit) > 2 else "") + ": " + "; ".join(f"{f.accession_no} (items {getattr(f, 'items', '') or 'n/a'})" for f in hit[1:6])
+                + ". Pass the accession number as --which to read one of them._")
     if not hit and re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
         # a period end given as a calendar date: SiteOne's quarter ended 2026-06-28, not 06-30
         target = date.fromisoformat(w)
@@ -126,6 +145,11 @@ def read_filing(ticker: str, form: str = "10-K", which: str | None = None, secti
         text = tools.full_text(f) if not core else (f.text() or "")
         label = "Full document" if sec else "Document (from the start; use section= for an item or exhibit)"
     part, note = window(text, offset, max_chars)
+    if f.accession_no in PICK_NOTES:
+        head += [PICK_NOTES[f.accession_no], ""]
+    if str(f.form).upper().startswith("8-K") and not sec:
+        head += ["_An 8-K's text starts with its cover page. For the event itself pass --section with an item number from the "
+                 "list above (for example 2.01), or --section EX-99.1 for the press release._", ""]
     return "\n".join(head + [f"### {label}", "", part, "", note]) + source(c, f)
 
 
