@@ -261,9 +261,14 @@ def da_line(df, col) -> tuple[float | None, str]:
             return abs(r[col]), lab
     deps = [(r[col], str(r.get("label"))) for _, r in df.iterrows()
             if re.search(r"(?i)^depreciation", str(r.get("label", ""))) and is_num(r.get(col))]
-    if deps or amort:
+    if deps:
         parts = deps + amort
-        return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts) + ("" if deps else " (amortization only: no depreciation line found)")
+        return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
+    noted = da_from_notes(df, col)
+    if noted[0] is not None:
+        return noted
+    if amort:
+        return abs(sum(v for v, _ in amort)), " + ".join(lab for _, lab in amort) + " (amortization only: no depreciation line found)"
     return None, ""
 
 
@@ -433,6 +438,73 @@ def _disk(key: str):
 
 
 def statements(f) -> dict:
+    out = _statements(f)
+    _FILINGS[f.accession_no] = f
+    for k in ("inc", "cf", "bs"):
+        if out.get(k) is not None:
+            out[k].attrs["accession"] = f.accession_no
+    return out
+
+
+_FILINGS: dict = {}
+# D&A tagged in the notes, for a filer whose cash flow statement starts from "cash generated from operations"
+# and so shows no D&A line: GSK, Vodafone, Rio Tinto, KT and Masco had no EBITDA at all. In order of preference.
+DA_NOTE = ("AdjustmentsForDepreciationAndAmortisationExpense", "DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+           "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortisationExpense")
+DA_NOTE_PAIR = ("AdjustmentsForDepreciationExpense", "AdjustmentsForAmortisationExpense")
+
+
+def _da_notes(acc: str) -> list:
+    """[concept, start, end, value] for every undimensioned D&A fact in the filing, kept on disk."""
+    f = _FILINGS.get(acc)
+    if f is None:
+        return []
+
+    def make():
+        rows = []
+        with _PARSE:
+            xb = f.xbrl()
+            if xb is None:
+                return rows
+            for x in xb.facts.query().execute():
+                name = str(x.get("concept", "")).split(":")[-1].split("_")[-1]
+                if name in DA_NOTE + DA_NOTE_PAIR and not x.get("is_dimensioned") and x.get("period_start") \
+                        and is_num(x.get("numeric_value")):
+                    rows.append([name, str(x.get("period_start"))[:10], str(x.get("period_end"))[:10], float(x.get("numeric_value"))])
+        return rows
+    try:
+        return tools.disk_cached("danotes", acc, make)
+    except Exception:
+        return []
+
+
+def da_from_notes(df, col) -> tuple[float | None, str]:
+    m = re.match(r"(\d{4}-\d\d-\d\d) \((FY|YTD|Q\d)\)", str(col))
+    acc = getattr(df, "attrs", {}).get("accession")
+    if not m or not acc:
+        return None, ""
+    end, kind = date.fromisoformat(m.group(1)), m.group(2)
+    by = {}
+    for name, ps, pe, v in _da_notes(acc):
+        days = (date.fromisoformat(pe) - date.fromisoformat(ps)).days
+        if abs((date.fromisoformat(pe) - end).days) > 3:
+            continue
+        if kind == "FY" and not 350 <= days <= 380:
+            continue
+        if kind != "FY" and days >= 350:
+            continue
+        if name not in by or days > by[name][0]:      # year to date: the longest period ending that day
+            by[name] = (days, v)
+    for name in DA_NOTE:
+        if name in by:
+            return abs(by[name][1]), f"{name}, tagged in the notes (no D&A line on the cash flow statement)"
+    if all(n in by for n in DA_NOTE_PAIR) and by[DA_NOTE_PAIR[0]][0] == by[DA_NOTE_PAIR[1]][0]:
+        return abs(by[DA_NOTE_PAIR[0]][1] + by[DA_NOTE_PAIR[1]][1]), ("depreciation + amortisation adjustments, tagged in the notes "
+                                                                      "(no D&A line on the cash flow statement)")
+    return None, ""
+
+
+def _statements(f) -> dict:
     key = f.accession_no
     with _ST_LOCK:
         if key in _ST:
@@ -538,11 +610,19 @@ def _forms(c, forms=("10-K", "10-Q", "20-F", "40-F"), as_of: str | None = None):
     return sorted(out, key=lambda f: str(f.filing_date), reverse=True)
 
 
+# A company formed or listed within the year (a SPAC's first 10-K runs from inception): "list index out of
+# range" was all the output said.
+SHORT_YEAR = ("{name}: the {form} filed {filed} does not cover a full fiscal year (a company formed, listed or "
+              "re-organized recently), so no annual or LTM figures can be built from it yet.")
+
+
 def snapshot(c, f, all_filings) -> dict:
     st = statements(f)
     inc, cfs, bs = st["inc"], st["cf"], st["bs"]
     notes, used = [], [f]
     if f.form.startswith(tools.ANNUAL):
+        if not _col(inc, "FY") or not _col(cfs, "FY"):
+            raise UserError(SHORT_YEAR.format(name=c.name, form=f.form, filed=f.filing_date))
         icol, ccol = _col(inc, "FY")[0], _col(cfs, "FY")[0]
         lines = income_lines(inc, icol)
         is_rows = [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()]
@@ -565,6 +645,8 @@ def snapshot(c, f, all_filings) -> dict:
         used.append(k)
         kst = statements(k)
         kinc, kcf = kst["inc"], kst["cf"]
+        if not _col(kinc, "FY") or not _col(kcf, "FY"):
+            raise UserError(SHORT_YEAR.format(name=c.name, form=k.form, filed=k.filing_date))
         qi, qc = _col(inc, "YTD"), _col(cfs, "YTD")
         if not qi or not qc:
             raise UserError(f"{c.name}: the {f.form} of {f.filing_date} has no year-to-date column, so no LTM.")

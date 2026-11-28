@@ -208,6 +208,8 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
             bcol = _inst_cols(st["bs"])[0]
             cols.insert(0, (f"LTM {str(tools.period(q))[:10]}", compute(L, stock_lines(st["bs"], bcol))))
             used.insert(0, q)
+    if not cols:
+        raise UserError(analysis.SHORT_YEAR.format(name=c.name, form=tenks[0].form, filed=tenks[0].filing_date))
     fy_rev = [flows[e].get("revenue") for e in ends]
     cagr = None
     if len(fy_rev) >= 2 and all(is_num(v) and v > 0 for v in (fy_rev[0], fy_rev[-1])):

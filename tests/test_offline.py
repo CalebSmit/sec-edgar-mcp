@@ -511,6 +511,29 @@ class OwnConceptTests(unittest.TestCase):
         self.assertAlmostEqual(analysis.da_line(df, C)[0], 631.6, places=1)
 
 
+class NotesDepreciationTests(unittest.TestCase):
+    """No D&A line on the cash flow statement (GSK, Vodafone, Masco): the figure tagged in the notes is used."""
+
+    def test_notes_figure_by_period(self):
+        import analysis
+        cf = pd.DataFrame([{"concept": "ifrs-full_CashFlowsFromUsedInOperations", "label": "Cash generated from operations",
+                            "standard_concept": None, "2025-12-31 (FY)": 9000.0, "2026-09-30 (YTD)": 7000.0}])
+        cf.attrs["accession"] = "T-1"
+        old = analysis._da_notes
+        analysis._da_notes = lambda acc: [["AdjustmentsForDepreciationExpense", "2025-01-01", "2025-12-31", 1056.0],
+                                          ["AdjustmentsForAmortisationExpense", "2025-01-01", "2025-12-31", 1258.0],
+                                          ["DepreciationDepletionAndAmortization", "2026-07-01", "2026-09-30", 37.0],
+                                          ["DepreciationDepletionAndAmortization", "2026-01-01", "2026-09-30", 112.0]]
+        try:
+            v, lab = analysis.da_line(cf, "2025-12-31 (FY)")
+            self.assertEqual(v, 2314.0)                       # GSK: depreciation + amortisation adjustments
+            self.assertIn("tagged in the notes", lab)
+            self.assertEqual(analysis.da_line(cf, "2026-09-30 (YTD)")[0], 112.0)   # year to date, not the quarter
+            self.assertEqual(analysis.da_line(cf, "2024-12-31 (FY)")[0], None)     # no fact for that year: stays blank
+        finally:
+            analysis._da_notes = old
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 
