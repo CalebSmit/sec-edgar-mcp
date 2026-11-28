@@ -1017,11 +1017,37 @@ def pair(ticker: str, allow_financials: bool = False, as_of: str | None = None) 
         # needs a 10-K it never filed. Say that, instead of only the low-level reason.
         raise UserError(f"{c.name}: the latest LTM ({now['basis']}) can be built, but not the one a year earlier "
                         f"({e}); a recent listing or merger. Use ratios, multiples and quarters for it.") from None
-    _restated(latest, prior, now)
+    _restated(latest, prior, now, prev)
     return c, now, prev
 
 
-def _restated(latest, prior, now) -> None:
+def _recast_annual(latest, prev) -> bool:
+    """Replace the year-earlier fiscal year's flows with that year as the latest 10-K presents it."""
+    st = statements(latest)
+    inc, cfs = st["inc"], st["cf"]
+    ic, cc = _col(inc, "FY"), _col(cfs, "FY")
+    if len(ic) < 2:
+        return False
+    icol = ic[1]
+    ccol = next((x for x in cc if str(x)[:10] == str(icol)[:10]), None)
+    lines = income_lines(inc, icol)
+    da = da_line(cfs, ccol)[0] if ccol is not None else None
+    lines["da"] = da if is_num(da) else prev["lines"].get("da")      # D&A is rarely recast; keep the filed one if absent
+    lines["ebit"], _ = built_ebit(lines)
+    if not is_num(lines.get("gross_profit")) and is_num(lines.get("revenue")) and is_num(lines.get("cogs")):
+        lines["gross_profit"] = lines["revenue"] - lines["cogs"]
+    lines["ebitda"] = lines["ebit"] + lines["da"] if is_num(lines.get("ebit")) and is_num(lines.get("da")) else None
+    if not is_num(lines.get("revenue")) or not is_num(lines.get("ebit")):
+        return False
+    o = orientation(inc, icol)
+    vals = {r["concept"]: r.get(icol) for _, r in inc.iterrows()}
+    prev["lines"] = lines
+    prev["is_rows"] = [(r["concept"], str(r.get("label")), r.get("standard_concept"), r.get(icol)) for _, r in inc.iterrows()]
+    prev["between"] = {cpt: (lab, o * vals.get(cpt) if is_num(vals.get(cpt)) else 0.0) for cpt, lab in range_rows(inc)}
+    return True
+
+
+def _restated(latest, prior, now, prev=None) -> None:
     """Flag year-earlier figures that the latest filing shows differently (a spin-off or sale recast as
     discontinued operations, an accounting change). The bridge compares with the year-earlier filing as it
     was filed: Honeywell's year-earlier revenue was 40,670 there and 36,889 recast."""
@@ -1032,7 +1058,13 @@ def _restated(latest, prior, now) -> None:
         if len(ca) < 2 or not cb:
             return
         recast, orig = _std(a, ca[1], "Revenue"), _std(b, cb[0], "Revenue")
-        if is_num(recast) and is_num(orig) and orig and abs(recast / orig - 1) > 0.01:
+        if is_num(recast) and is_num(orig) and orig and abs(recast / orig - 1) > 0.01 and kind == "FY" and prev is not None \
+                and _recast_annual(latest, prev):
+            # Griffon sold a business: 2,520 as first filed, 1,795 recast, and the bridge showed revenue down 27%
+            now["notes"].append(f"the year-earlier fiscal year is as recast in the latest {latest.form} (revenue {money(recast)}, "
+                                f"against {money(orig)} as first filed: discontinued operations or an accounting change), so "
+                                "both years are on one basis; its balance sheet is as first filed")
+        elif is_num(recast) and is_num(orig) and orig and abs(recast / orig - 1) > 0.01:
             now["notes"].append(f"the latest filing shows the year-earlier {kind} revenue as {money(recast)} against {money(orig)} "
                                 "as first filed (recast, e.g. for discontinued operations): the year-earlier column here is as "
                                 "first filed, so growth and margin changes mix in the recast")
