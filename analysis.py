@@ -177,9 +177,26 @@ def built_ebit(L: dict) -> tuple[float | None, str]:
     return p + i, "no operating income line: EBIT = pretax income + interest expense" + src
 
 
+def revenue_line(df, col):
+    """Revenue: the largest line under the standard concept, except where the statement goes on to deduct
+    excise taxes. Brewers, distillers, tobacco and fuel show "Sales", "Excise taxes", "Net sales": the
+    multiples and margins belong on net sales (Molson Coors 2019: 13,270 gross against 10,741 net)."""
+    rows = [(i, r) for i, (_, r) in enumerate(df.iterrows()) if r.get("standard_concept") == "Revenue" and is_num(r.get(col))]
+    if not rows:
+        return None
+    top = max(rows, key=lambda x: abs(x[1][col]))
+    excise = [i for i, (_, r) in enumerate(df.iterrows()) if is_num(r.get(col)) and
+              (str(r["concept"]).endswith("ExciseAndSalesTaxes") or re.search(r"(?i)excise tax", str(r.get("label", ""))))]
+    if excise:
+        after = [r for i, r in rows if i > excise[0] and 0 < r[col] < top[1][col]]
+        if after:
+            return after[0][col]
+    return top[1][col]
+
+
 def _income_lines(df, col) -> dict:
     cost = lambda v: abs(v) if is_num(v) else None
-    return {"revenue": _std(df, col, "Revenue"),
+    return {"revenue": revenue_line(df, col),
             "cogs": cost(_std(df, col, "CostOfGoodsAndServicesSold")),
             "gross_profit": _concept(df, col, "GrossProfit"),
             "sga": cost(_std(df, col, "SellingGeneralAndAdminExpenses")),
@@ -243,11 +260,6 @@ def da_line(df, col) -> tuple[float | None, str]:
            and re.match(r"Depreciation(And|On|Of|Depletion)", str(r["concept"]).split("_")[-1])
            and not str(r["concept"]).startswith("us-gaap")
            and not re.search(r"(?i)^total|accumulated|financing|debt|discount", str(r.get("label", "")))]
-    for _, r in df.iterrows():
-        if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
-            if own:
-                return abs(r[col] + sum(v for v, _ in own)), " + ".join([str(r.get("label"))] + [lab for _, lab in own])
-            return abs(r[col]), str(r.get("label"))
     # Depreciation plus amortization when depreciation is its own line. The DepreciationAmortizationCF
     # standard concept is SAP's combined IFRS line but also Flowserve's and Xylem's amortization-only
     # line ("Amortization", AdjustmentForAmortization): taking it alone dropped their depreciation
@@ -259,8 +271,23 @@ def da_line(df, col) -> tuple[float | None, str]:
              (r.get("standard_concept") == "DepreciationAmortizationCF" and not re.search(r"(?i)deprec", str(r.get("label")) + str(r["concept"]))) or
              # intangibles amortization under the company's own or an unmapped concept: TransDigm's tdg_... ($254M)
              # and O-I's AmortizationOfDeferredCharges ($88M) were left out of D&A
-             (str(r.get("standard_concept")) in ("", "nan", "None") and re.search(r"(?i)^amortization of (acquired |purchased |other )?intangible", str(r.get("label", "")))
-              and not re.search(r"(?i)financing|debt|lease|non-cash", str(r.get("label", "")))))]
+             # and Brown & Brown's bare "Amortization" ($453M, bro_AdjustmentForAmortization...) and Aon's
+             # "Amortization and impairment of intangible assets" ($686M): for acquisitive brokers the missing
+             # line understated EBITDA by a fifth and put the comp set on two different bases.
+             (str(r.get("standard_concept")) in ("", "nan", "None")
+              and (re.search(r"(?i)^amortization( and impairment)? of (acquired |purchased |other |identifiable )?intangible", str(r.get("label", "")))
+                   or re.fullmatch(r"(?i)\s*amortization( expense)?\s*", str(r.get("label", "")))
+                   or re.search(r"Amortization\w*Intangible", str(r["concept"]).split("_")[-1]))
+              and not re.search(r"(?i)financing|debt|lease|right.of.use|non-cash|premium|discount|deferred|contract|compensation|securit|film|content",
+                                str(r.get("label", "")))))]
+    for _, r in df.iterrows():
+        if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
+            parts = [(r[col], str(r.get("label")))] + own
+            # a combined line that covers fixed assets only, with intangibles amortization beside it (Marsh:
+            # "Depreciation and amortization of fixed assets and capitalized software" + "Amortization of intangible assets")
+            if re.search(r"(?i)fixed assets|property|equipment|software", str(r.get("label"))) and not re.search(r"(?i)intangible", str(r.get("label"))):
+                parts += [a for a in amort if a[1] != str(r.get("label"))]
+            return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
     if dep:
         parts = dep + own + amort
         return abs(sum(v for v, _ in parts)), " + ".join(lab for _, lab in parts)
@@ -301,17 +328,45 @@ def balance_lines(df, col) -> dict:
         # Lease liabilities mapped as debt: Watsco's "Current portion of lease liabilities" (operating leases)
         # was its whole "debt". Finance leases are debt-like and stay; other lease lines are left out (EV here
         # excludes operating leases).
-        lab = str(r.get("label", "")) + " " + str(r["concept"])
-        return bool(re.search(r"(?i)lease", lab)) and not re.search(r"(?i)finance lease|capital lease|FinanceLease|CapitalLease|and (capital|finance) lease", lab) \
-            and not re.search(r"(?i)debt", str(r.get("label", "")))
+        # The caption decides before the concept: Watsco's "Current portion of lease liabilities" ($117M, mostly
+        # operating leases) and Boston Beer's "Current lease liabilities" are tagged with capital-lease concepts,
+        # and the concept name alone let them through as debt (a simulated analyst caught both, 2026-11-28).
+        cap = str(r.get("label", ""))
+        if re.search(r"(?i)lease", cap):
+            return not re.search(r"(?i)finance lease|capital lease|financing lease|debt|borrowing|notes? payable", cap)
+        lab = cap + " " + str(r["concept"])
+        return bool(re.search(r"(?i)lease", lab)) and not re.search(r"(?i)FinanceLease|CapitalLease", lab)
+
+    rows_ = [r for _, r in df.iterrows()]
+
+    def lease_total(i) -> bool:
+        """A "Total ..." line that only adds up lease lines above it (Watsco's "Total long-term obligations" =
+        operating + finance lease liabilities): not a debt total."""
+        v = rows_[i].get(col)
+        if not is_num(v) or not v:
+            return False
+        acc, parts = 0.0, []
+        for j in range(i - 1, max(i - 5, -1), -1):
+            if not is_num(rows_[j].get(col)):
+                break
+            acc += rows_[j][col]
+            parts.append(rows_[j])
+            if abs(acc - v) <= 0.005 * abs(v):
+                return all(re.search(r"(?i)lease", str(x.get("label", ""))) for x in parts)
+        return False
+    lease_totals = {id(rows_[i]) for i in range(len(rows_))
+                    if str(rows_[i].get("label", "")).strip().lower().startswith("total") and rows_[i].get("standard_concept") in debt_stds
+                    and lease_total(i)}
 
     def total(stds):
         seen, vals, labs = set(), [], []
         # a "Total ..." line under a standard concept replaces its parts (AEP's "Total Short-term Debt" had been
         # added to the short-term lines it totals)
-        totals = {r.get("standard_concept") for _, r in df.iterrows()
-                  if str(r.get("label", "")).strip().lower().startswith("total") and r.get("standard_concept") in stds}
-        for _, r in df.iterrows():
+        totals = {r.get("standard_concept") for r in rows_ if id(r) not in lease_totals
+                  and str(r.get("label", "")).strip().lower().startswith("total") and r.get("standard_concept") in stds}
+        for r in rows_:
+            if id(r) in lease_totals:
+                continue
             if set(stds) & debt_stds and r.get("standard_concept") in debt_stds and leases_only(r):
                 continue
             if r.get("standard_concept") in totals and not str(r.get("label", "")).strip().lower().startswith("total"):
@@ -356,6 +411,13 @@ def balance_lines(df, col) -> dict:
     cash, cl = total(("CashAndMarketableSecurities",))
     if cash is None:
         cash, cl = total(("CashAndCashEquivalents",))
+    # Short-term investments and current marketable securities are cash for EV: Watsco's $200M of certificates
+    # of deposit and Apple's current marketable securities were left out. Not when the cash line is already a
+    # total that includes them (Microsoft's "Total cash, cash equivalents, and short-term investments").
+    if is_num(cash) and not any(str(r["concept"]).endswith("CashCashEquivalentsAndShortTermInvestments") and is_num(r.get(col)) for r in rows_):
+        sti, sl = total(("ShortTermInvestments",))
+        if is_num(sti) and sti > 0:
+            cash, cl = cash + sti, cl + sl
     if debt is None:      # IFRS: borrowings, else financial liabilities (which can include leases and derivatives)
         rows = [(r["concept"], r.get(col), str(r.get("label"))) for _, r in df.iterrows() if is_num(r.get(col))]
         bor = [x for x in rows if re.search(r"_(Current|Noncurrent|Shortterm|Longterm)?Borrowings$|_CurrentPortionOfLongtermBorrowings$", str(x[0]))]
@@ -386,6 +448,8 @@ def balance_lines(df, col) -> dict:
                    if is_num(v)), None)
     goodwill = _std(df, col, "Goodwill")
     intang = _std(df, col, "IntangibleAssets")
+    if goodwill is None and intang is None:      # Raymond James: one line, "Goodwill and identifiable intangible assets, net"
+        goodwill = _std(df, col, "GoodwillAndIntangiblesNet")
     return {"debt": debt, "cash": cash, "nci": nci, "pref": pref, "equity": equity,
             "tangible_equity": equity - (goodwill or 0) - (intang or 0) if is_num(equity) else None,
             "lines": {"Debt": dl, "Cash": cl, "Noncontrolling interest": nl, "Preferred": pl}}

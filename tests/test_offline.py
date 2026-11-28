@@ -534,6 +534,60 @@ class NotesDepreciationTests(unittest.TestCase):
             analysis._da_notes = old
 
 
+class SimulatedAnalystFindings(unittest.TestCase):
+    """What four simulated coworkers caught on 2026-11-28: each changed an EV or a multiple."""
+
+    def test_lease_liabilities_are_not_debt(self):
+        import analysis
+        D = "2025-09-30"
+        wso = frame([D], [("us-gaap_CashAndCashEquivalentsAtCarryingValue", "Cash and cash equivalents", "CashAndMarketableSecurities", [324.3]),
+                          ("us-gaap_ShortTermInvestments", "Short-term cash investments", "ShortTermInvestments", [200.0]),
+                          ("us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", "Current portion of lease liabilities", "CurrentPortionOfLongTermDebt", [116.7]),
+                          ("wso_OperatingLeaseLiabilitiesNetOfCurrentPortion", "Operating lease liabilities, net of current portion", None, [328.2]),
+                          ("us-gaap_FinanceLeaseLiabilityNoncurrent", "Finance lease liabilities, net of current portion", "LongTermDebt", [12.6]),
+                          ("us-gaap_LongTermDebtAndCapitalLeaseObligations", "Total long-term obligations", "LongTermDebt", [340.8])])
+        b = analysis.balance_lines(wso, D)
+        self.assertEqual(b["debt"], 12.6)                 # Watsco: only the finance lease; it was 457.5
+        self.assertAlmostEqual(b["cash"], 524.3)          # certificates of deposit count as cash
+        sam = frame([D], [("us-gaap_CapitalLeaseObligationsCurrent", "Current lease liabilities", "ShortTermDebt", [3.7]),
+                          ("us-gaap_CapitalLeaseObligationsNoncurrent", "Non-current lease liabilities", "LongTermDebt", [27.2])])
+        self.assertIsNone(analysis.balance_lines(sam, D)["debt"])     # Boston Beer 2019: no borrowings
+
+    def test_a_cash_total_already_holds_the_investments(self):
+        import analysis
+        D = "2026-09-30"
+        msft = frame([D], [("us-gaap_CashAndCashEquivalentsAtCarryingValue", "Cash and cash equivalents", "CashAndMarketableSecurities", [20.0]),
+                           ("us-gaap_ShortTermInvestments", "Short-term investments", "ShortTermInvestments", [44.0]),
+                           ("us-gaap_CashCashEquivalentsAndShortTermInvestments", "Total cash, cash equivalents, and short-term investments",
+                            "CashAndMarketableSecurities", [64.0])])
+        self.assertEqual(analysis.balance_lines(msft, D)["cash"], 64.0)
+
+    def test_revenue_is_net_of_excise_taxes(self):
+        import analysis
+        C = "2019-03-31 (Q1)"
+        tap = frame([C], [("us-gaap_Revenues", "Sales", "Revenue", [2800.1]),
+                          ("us-gaap_ExciseAndSalesTaxes", "Excise taxes", "CostOfGoodsAndServicesSold", [-496.8]),
+                          ("us-gaap_RevenueFromContractWithCustomerIncludingAssessedTax", "Net Sales", "Revenue", [2303.3])])
+        self.assertEqual(analysis.revenue_line(tap, C), 2303.3)
+        plain = frame([C], [("us-gaap_Revenues", "Total revenues", "Revenue", [100.0]), ("us-gaap_Revenues2", "Product", "Revenue", [60.0])])
+        self.assertEqual(analysis.revenue_line(plain, C), 100.0)
+
+    def test_broker_amortization_is_in_d_and_a(self):
+        import analysis
+        C = "2026-09-30 (YTD)"
+        bro = frame([C], [("bro_AdjustmentForAmortizationExcludingAccretionAmortizationOfDebtDiscount", "Amortization", None, [337.0]),
+                          ("us-gaap_Depreciation", "Depreciation", "DepreciationExpense", [53.0]),
+                          ("us-gaap_AmortizationOfFinancingCosts", "Amortization of debt discount", None, [9.0])])
+        self.assertEqual(analysis.da_line(bro, C)[0], 390.0)
+        mrsh = frame([C], [("us-gaap_DepreciationDepletionAndAmortization", "Depreciation and amortization of fixed assets and capitalized software", "DepreciationExpense", [268.0]),
+                           ("us-gaap_AmortizationOfIntangibleAssets", "Amortization of intangible assets", "AmortizationOfIntangibles", [417.0]),
+                           ("mrsh_LeasesRightOfUseAssetAmortization", "Non-cash lease expense", None, [223.0])])
+        self.assertEqual(analysis.da_line(mrsh, C)[0], 685.0)
+        whole = frame([C], [("us-gaap_DepreciationDepletionAndAmortization", "Depreciation and amortization", "DepreciationExpense", [500.0]),
+                            ("us-gaap_AmortizationOfIntangibleAssets", "Amortization of intangible assets", "AmortizationOfIntangibles", [100.0])])
+        self.assertEqual(analysis.da_line(whole, C)[0], 500.0)        # a true combined line is not added to
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 
