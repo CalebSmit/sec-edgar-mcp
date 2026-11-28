@@ -14,8 +14,12 @@ anything in an SEC filing.
 ## Setup (once per conversation)
 
 ```bash
-pip install -q edgartools openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools openpyxl
+pip install -q edgartools==6.4.0 openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools==6.4.0 openpyxl
 ```
+
+The install takes from half a minute to two minutes; tell the user it is setting up. If it or any command fails
+in a way you cannot explain, run `python scripts/sec.py doctor` and show the user its output: it says whether a
+package, the SEC contact line or a blocked domain is the cause, and who can fix it.
 
 Run commands from this skill's folder. Each prints Markdown ending in a Source
 block. Run a whole comp set in one command, not one company at a time. When the

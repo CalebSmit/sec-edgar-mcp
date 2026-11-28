@@ -18,6 +18,8 @@ import threading
 from collections import OrderedDict
 from datetime import date
 
+__version__ = "1.1.0"   # shown in every Source block and by `sec.py doctor`, so a pasted answer says which build made it
+
 # Must be set before edgar is imported: its shared rate limiter reads it once.
 # The SEC allows 10 requests a second per IP; 8 leaves headroom when several
 # analysts use the server at the same time.
@@ -346,6 +348,7 @@ def source(c: Company, f=None, note: str = "") -> str:
         if por:
             lines.append(f"| Period of report | {por} |")
         lines += [f"| Accession number | {f.accession_no} |", f"| URL | {f.homepage_url} |"]
+    lines.append(f"| Tool | sec-edgar {__version__} |")
     if note:
         lines += ["", note]
     return "\n".join(lines)

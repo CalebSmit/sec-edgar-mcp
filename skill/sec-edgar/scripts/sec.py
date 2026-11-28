@@ -17,6 +17,7 @@
     python sec.py owners OSK [--days 365]
     python sec.py quarters OSK [--n 8]
     python sec.py changes OSK 1A [--form 10-K] [--which 2025]
+    python sec.py doctor            # what is wrong when nothing works: packages, contact line, proxy, each domain
 
 Prints Markdown. The SEC contact line comes from SEC_EDGAR_USER_AGENT, or
 else from user_agent.txt next to this file (written when the Skill zip is
@@ -35,10 +36,92 @@ if not os.environ.get("SEC_EDGAR_USER_AGENT") and (HERE / "user_agent.txt").exis
 # The sandbox is fresh each conversation: keep edgartools' cache in a writable temp folder.
 os.environ.setdefault("EDGAR_LOCAL_DATA_DIR", str(Path(os.environ.get("TMPDIR", "/tmp")) / "edgar"))
 
+PINS = "edgartools==6.4.0 openpyxl"   # the versions this skill was tested with; SKILL.md installs the same
+
+
+def doctor() -> int:
+    """What a colleague pastes when "it doesn't work": everything needed to tell a blocked domain from a
+    missing package from an SEC throttle, without importing anything that might be the broken part."""
+    import importlib.metadata as md
+    import re
+    import ssl
+    import tempfile
+    import time
+    import urllib.error
+    import urllib.request
+    ok = True
+    src = HERE / "tools.py" if (HERE / "tools.py").exists() else HERE.parents[2] / "tools.py"
+    ver = re.search(r'__version__ = "([^"]+)"', src.read_text(encoding="utf-8")) if src.exists() else None
+    print(f"sec-edgar skill {ver.group(1) if ver else 'version unknown'}; Python {sys.version.split()[0]} on {sys.platform}")
+    for pkg, want in (("edgartools", "6.4.0"), ("pandas", None), ("lxml", None), ("openpyxl", None)):
+        try:
+            v = md.version(pkg)
+            print(f"  {pkg} {v}" + (f"  (tested with {want}: run  pip install -q {PINS})" if want and v != want else ""))
+        except md.PackageNotFoundError:
+            ok = False
+            print(f"  {pkg} MISSING: run  pip install -q {PINS}")
+    ua = os.environ.get("SEC_EDGAR_USER_AGENT", "")
+    if "@" in ua:
+        print("  SEC contact line: set")   # never printed: this output gets pasted into chats and tickets
+    else:
+        ok = False
+        print("  SEC contact line: MISSING. The skill zip should hold scripts/user_agent.txt; ask whoever built it.")
+    proxy = any(os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+    ca = next((os.environ[k] for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE") if os.environ.get(k)), "")
+    print(f"  proxy: {'yes' if proxy else 'none'}; custom CA: {ca or 'none'}")
+    try:
+        d = os.environ["EDGAR_LOCAL_DATA_DIR"]
+        os.makedirs(d, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=d):
+            pass
+        print("  cache folder: writable")
+    except OSError as e:
+        ok = False
+        print(f"  cache folder: NOT writable ({e})")
+    ctx = ssl.create_default_context(cafile=ca if ca and os.path.isfile(ca) else None)
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+    blocked = []
+    # The contact line goes to the SEC only: PyPI gets a generic client name.
+    for host, url, agent in (("www.sec.gov", "https://www.sec.gov/files/company_tickers.json", ua),
+                             ("data.sec.gov", "https://data.sec.gov/submissions/CIK0000018230.json", ua),
+                             ("efts.sec.gov", "https://efts.sec.gov/LATEST/search-index?q=%22goodwill%22&forms=10-K", ua),
+                             ("pypi.org", "https://pypi.org/simple/openpyxl/", "sec-edgar-skill-doctor")):
+        t0 = time.time()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": agent or "sec-edgar-skill-doctor", "Accept-Encoding": "identity"})
+            with opener.open(req, timeout=20) as r:
+                r.read(2000)
+                print(f"  {host}: reachable (HTTP {r.status}, {time.time() - t0:.1f} s)")
+        except urllib.error.HTTPError as e:
+            ok = False
+            body = e.read(1500).decode("utf-8", "replace")
+            sec_block = "Request Rate Threshold" in body or "Undeclared Automated Tool" in body or "SEC.gov" in body
+            why = ("the SEC refuses requests with no contact line" if not ua and "sec.gov" in host
+                   else "the SEC is throttling this address or contact line; wait ten minutes" if e.code in (403, 429) and sec_block
+                   else "refused before reaching the site: the organization's network egress list does not allow this domain" if e.code in (403, 407)
+                   else "the server answered with an error; try again in a few minutes")
+            blocked.append(host)
+            print(f"  {host}: HTTP {e.code} after {time.time() - t0:.1f} s: {why}")
+        except Exception as e:
+            ok = False
+            blocked.append(host)
+            print(f"  {host}: NOT reachable ({type(e).__name__}: {str(e)[:160]})")
+    if blocked:
+        print("\nIf a domain above is refused or unreachable: a Claude.ai Owner must allow www.sec.gov, data.sec.gov, "
+              "efts.sec.gov and package managers (PyPI) under Organization settings > Capabilities > Code execution > "
+              "network egress. Send them this output.")
+    print("\nAll checks passed." if ok else "\nSomething above needs fixing before the skill will work.")
+    return 0 if ok else 1
+
+
+if sys.argv[1:2] == ["doctor"]:
+    sys.exit(doctor())
+
 try:
     import tools
 except ModuleNotFoundError as e:
-    sys.exit(f"Missing package ({e.name}). Run: pip install -q edgartools  (add --break-system-packages if pip refuses)")
+    sys.exit(f"Missing package ({e.name}). Run: pip install -q {PINS}  (add --break-system-packages if pip refuses). "
+             "If that fails too, run: python scripts/sec.py doctor")
 
 
 def _tickers(args: list[str]) -> list[str]:
@@ -180,7 +263,7 @@ def main() -> int:
                   "efts.sec.gov under Organization settings > Capabilities > network egress. "
                   f"(Error: {kind}: {msg[:300]})")
         else:
-            print(f"Error: {type(e).__name__}: {msg[:500]}")
+            print(f"Error: {type(e).__name__}: {msg[:500]}\nIf this repeats, run: python scripts/sec.py doctor")
         return 1
     sys.stdout.reconfigure(encoding="utf-8")
     print(_cli(out))
