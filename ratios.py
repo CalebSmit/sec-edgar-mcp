@@ -65,11 +65,7 @@ def stock_lines(bs, col) -> dict:
 
 
 def _ebit(L):
-    if is_num(L.get("op_income")):
-        return L["op_income"], ""
-    if is_num(L.get("pretax")) and is_num(L.get("interest")):
-        return L["pretax"] + L["interest"], "EBIT = pretax income + interest expense (no operating income line)"
-    return None, ""
+    return analysis.built_ebit(L)
 
 
 def _div(a, b):
@@ -105,7 +101,9 @@ def compute(L: dict, B: dict, days: float = 365.0) -> dict:
         "Debt ($M)": debt, "Cash ($M)": cash,
         "Debt / EBITDA": _div(debt, ebitda) if is_num(ebitda) and ebitda > 0 else None,
         "Net debt / EBITDA": _div(debt - (cash or 0), ebitda) if is_num(debt) and is_num(ebitda) and ebitda > 0 else None,
-        "EBIT / interest": _div(ebit, L.get("interest")),
+        # net interest expense when the statement shows only that (Thor: "Interest expense, net")
+        "EBIT / interest": _div(ebit, L.get("interest") if is_num(L.get("interest")) else
+                                (L.get("net_interest_exp") if is_num(L.get("net_interest_exp")) and L["net_interest_exp"] > 0 else None)),
         "Debt / equity": _div(debt, eq) if is_num(eq) and eq > 0 else None,
         "Current ratio": _div(B.get("cur_assets"), B.get("cur_liab")),
         "ROIC (after tax)": _div(nopat, invested) if is_num(invested) and invested > 0 else None,
@@ -164,8 +162,8 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
     for e in ends:
         b = next((stocks[s] for s in stocks if abs((date.fromisoformat(s) - date.fromisoformat(e)).days) <= 10), {})
         cols.append((f"FY {e}", compute(flows[e], b)))
-        if not is_num(flows[e].get("op_income")) and is_num(flows[e].get("pretax")):
-            notes.add("EBIT = pretax income + interest expense (no operating income line)")
+        if _ebit(flows[e])[1]:
+            notes.add(_ebit(flows[e])[1])
         # every blank gets a reason (Salesforce's coverage and Intuit's ROIC were blank without one)
         if not is_num(flows[e].get("da")):
             notes.add("EBITDA is blank: the cash flow statement shows no D&A line (Novartis nets it inside 'non-cash items'); "

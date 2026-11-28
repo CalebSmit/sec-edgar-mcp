@@ -28,11 +28,7 @@ def _near(m: dict, target: date, tol: int = 12):
 
 
 def _ebit(L):
-    if is_num(L.get("op_income")):
-        return L["op_income"]
-    if is_num(L.get("pretax")) and is_num(L.get("interest")):
-        return L["pretax"] + L["interest"]
-    return None
+    return analysis.built_ebit(L)[0]
 
 
 def quarters(ticker: str, n: int = 8, as_of: str | None = None) -> str:
@@ -101,8 +97,8 @@ def quarters(ticker: str, n: int = 8, as_of: str | None = None) -> str:
     for end in ends:
         num, L, da, derived = rows[end]
         ebit = _ebit(L)
-        if not is_num(L.get("op_income")) and is_num(ebit):
-            notes.add("EBIT = pretax income + interest expense (no operating income line)")
+        if analysis.built_ebit(L)[1]:
+            notes.add(analysis.built_ebit(L)[1])
         ebitda = ebit + da if is_num(ebit) and is_num(da) else None
         rev = L.get("revenue")
         gp = L.get("gross_profit") if is_num(L.get("gross_profit")) else (rev - L["cogs"] if is_num(rev) and is_num(L.get("cogs")) else None)

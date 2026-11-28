@@ -24,6 +24,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", default="e1.jsonl")
     ap.add_argument("--as-of")
+    ap.add_argument("--tickers", help="a fixed list instead of a random draw")
     a = ap.parse_args()
     tools = setup()
     import analysis
@@ -39,6 +40,8 @@ def main():
             if r["cik_str"] not in seen:
                 seen.add(r["cik_str"])
                 picks.append((bi, r["ticker"], r["title"]))
+    if a.tickers:
+        picks = [(0, t, "") for t in a.tickers.split(",")]
     rng.shuffle(picks)   # sizes interleaved, so a run stopped early is still a fair sample
     done = set()
     path = OUT / a.out
@@ -66,10 +69,10 @@ def main():
             except Exception as e:
                 rec["ratios_error"] = f"{type(e).__name__}: {e}"[:400]
                 rec["ratios_tb"] = traceback.format_exc()[-900:]
-            if not a.as_of and rec.get("margins"):
+            if rec.get("margins"):
                 try:
-                    rec["check"] = [list(r) for r in crosscheck.check(t)]
-                    dr = crosscheck.check_debt(t)
+                    rec["check"] = [list(r) for r in crosscheck.check(t, a.as_of)]
+                    dr = None if a.as_of else crosscheck.check_debt(t)
                     rec["debt_check"] = list(dr) if dr else None
                 except Exception as e:
                     rec["check_error"] = f"{type(e).__name__}: {e}"[:300]

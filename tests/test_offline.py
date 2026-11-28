@@ -215,6 +215,10 @@ class Bridge(unittest.TestCase):
         self.assertEqual(debt([("us-gaap_UnsecuredDebt", "Unsecured debt", "LongTermDebt", [1788.4]),
                                ("us-gaap_TransfersAccountedForAsSecuredBorrowingsAssetsCarryingAmount", "Collateralized receivables, net", None, [37.6]),
                                ("titn_FloorplanNotesPayable", "Floorplan payable", None, [600.0])]), 1788.4)
+        # Weibo: convertible notes under their own standard concept, beside senior notes and loans
+        self.assertEqual(debt([("us-gaap_ConvertibleDebtNoncurrent", "Convertible senior notes", "ConvertibleDebtNonCurrent", [323.9]),
+                               ("us-gaap_UnsecuredLongTermDebt", "Unsecured senior notes", "LongTermDebt", [745.6]),
+                               ("us-gaap_LongTermLoansPayable", "Long-term loans", "LongTermDebt", [794.0])]), 1863.5)
         # AEP: a Total line replaces its parts
         self.assertEqual(debt([("us-gaap_OtherShortTermBorrowings", "Other short-term debt", "ShortTermDebt", [300.0]),
                                ("us-gaap_ShortTermBorrowings", "Total Short-term Debt", "ShortTermDebt", [1300.0]),
@@ -454,6 +458,35 @@ class Screen(unittest.TestCase):
         finally:
             screen._get_text = old
         self.assertEqual(got, [{"cik": 18230, "name": "CATERPILLAR INC", "state": "TX", "sic": "3531"}])
+
+
+class BuiltEbitTests(unittest.TestCase):
+    """No operating income line: EBIT from pretax income, net interest and other non-operating income (Thor)."""
+
+    def test_thor(self):
+        import analysis
+        C = "2026-07-31 (FY)"
+        rows = [("us-gaap_RevenueFromContractWithCustomerExcludingAssessedTax", "Net sales", "Revenue", 9608.1),
+                ("us-gaap_GrossProfit", "Gross profit", "GrossProfit", 1212.6),
+                ("us-gaap_SellingGeneralAndAdministrativeExpense", "SG&A", "SellingGeneralAndAdminExpenses", 903.4),
+                ("us-gaap_AmortizationOfIntangibleAssets", "Amortization of intangible assets", "AmortizationOfIntangibles", 112.2),
+                ("us-gaap_InterestIncomeExpenseNonoperatingNet", "Interest expense, net", "NetInterestIncome", 36.8),
+                ("us-gaap_OtherNonoperatingIncomeExpense", "Other income, net", "NonoperatingIncomeExpense", 78.5),
+                ("us-gaap_IncomeLossFromContinuingOperationsBeforeIncomeTaxes", "Income before income taxes", "PretaxIncomeLoss", 238.7)]
+        df = pd.DataFrame([{"concept": c, "label": l, "standard_concept": s, C: v} for c, l, s, v in rows])
+        L = analysis.income_lines(df, C)
+        ebit, note = analysis.built_ebit(L)
+        self.assertAlmostEqual(ebit, 1212.6 - 903.4 - 112.2, places=1)      # 197.0: what an analyst would compute
+        self.assertIn("other non-operating", note)
+
+    def test_captions_decide_the_sign(self):
+        import analysis
+        e = analysis._expense_positive
+        self.assertTrue(e("Interest expense, net", False))
+        self.assertFalse(e("Other income (expense), net", True))
+        self.assertTrue(e("Other (income) expense, net", False))
+        self.assertFalse(e("Interest and other income, net", True))
+        self.assertTrue(e("Other expense (income), net", False))
 
 
 class FormerFilerTests(unittest.TestCase):

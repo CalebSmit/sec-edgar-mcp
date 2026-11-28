@@ -68,15 +68,16 @@ def ltm(pts, end):
     return f["val"] + cur["val"] - pri if pri is not None else None
 
 
-def check(t):
-    c, now, prev = analysis.pair(t)
+def check(t, as_of=None):
+    """With as_of, both sides use only what was filed by then (companyfacts keeps each value's filing date)."""
+    c, now, prev = analysis.pair(t, as_of=as_of)
     facts = research._companyfacts(c.cik)
     rows = []
     for snap in (now, prev):
         end = d(snap["period_end"])
         for k, names in GROUPS.items():
             mine = snap["lines"].get(k)
-            ref = ltm(points(facts, names), end)
+            ref = ltm([p for p in points(facts, names) if not as_of or p["filed"] <= as_of], end)
             if mine is None and ref is None:
                 continue
             ok = mine is not None and ref is not None and abs(mine - ref) <= 0.005 * max(abs(ref), 1)

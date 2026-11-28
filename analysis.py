@@ -86,6 +86,22 @@ def income_lines(df, col) -> dict:
             if name.startswith("InterestExpense") and is_num(r.get(col)):
                 L["interest"] = abs(r.get(col))
                 break
+    # A company with no operating income line (Thor Industries: gross profit, SG&A, amortization, then
+    # "Interest expense, net" and "Other income, net" straight to pretax). Its net interest line maps to
+    # NetInterestIncome, not InterestExpense, so no EBIT could be built and its EBITDA was blank; and pretax +
+    # interest alone would have counted $78M of other income as operating. Both lines are kept, signed.
+    L["net_interest_exp"], L["other_nonop_income"] = None, None
+    if not is_num(L.get("op_income")):
+        for _, r in df.iterrows():
+            name, v, lab = str(r["concept"]).split("_")[-1], r.get(col), str(r.get("label", ""))
+            if not is_num(v) or lab.strip().lower().startswith("total"):
+                continue
+            if name in ("InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet", "InterestRevenueExpenseNet") \
+                    and L["net_interest_exp"] is None:
+                L["net_interest_exp"] = v if _expense_positive(lab, False) else -v
+            elif name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
+                          "OtherNonoperatingExpense") and L["other_nonop_income"] is None:
+                L["other_nonop_income"] = -v if _expense_positive(lab, name == "OtherNonoperatingExpense") else v
     if not is_num(L.get("revenue")):
         # Novartis shows net sales and other revenues with no total and no standard mapping: gross profit +
         # cost of sales is the total (42,975 + 13,699 = 56,674 = 54,532 + 2,142)
@@ -102,6 +118,37 @@ def income_lines(df, col) -> dict:
     L["disc_ops"] = disc if is_num(disc) else 0.0
     L["net_income_cont"] = L["net_income"] - L["disc_ops"] if is_num(L.get("net_income")) else None
     return L
+
+
+def _expense_positive(label: str, default: bool) -> bool:
+    """Does a positive number on this line mean an expense? Read from the caption, as a person does:
+    "Interest expense, net" yes; "Other income (expense), net" no; "Other (income) expense" yes."""
+    lab = label.lower()
+    if re.search(r"\((income|gain)s?\)", lab):
+        return True
+    if re.search(r"\((expense|loss)(es)?\)", lab):
+        return False
+    i, e = lab.find("income"), lab.find("expense")
+    if i >= 0 and (e < 0 or i < e):
+        return False
+    if e >= 0:
+        return True
+    return default
+
+
+def built_ebit(L: dict) -> tuple[float | None, str]:
+    """EBIT: operating income as reported; without that line, pretax income + interest expense, less other
+    non-operating income when the statement shows it as its own line. The note says which."""
+    if is_num(L.get("op_income")):
+        return L["op_income"], ""
+    p = L.get("pretax")
+    i = L.get("interest") if is_num(L.get("interest")) else L.get("net_interest_exp")
+    if not is_num(p) or not is_num(i):
+        return None, ""
+    if is_num(L.get("other_nonop_income")) and L["other_nonop_income"]:
+        return p + i - L["other_nonop_income"], ("no operating income line: EBIT = pretax income + interest expense "
+                                                  "- other non-operating income (expense)")
+    return p + i, "no operating income line: EBIT = pretax income + interest expense"
 
 
 def _income_lines(df, col) -> dict:
@@ -205,7 +252,9 @@ DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper", "DebtCurrent", "LongTerm
 
 
 def balance_lines(df, col) -> dict:
-    debt_stds = {"ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"}
+    # ConvertibleDebtNonCurrent is its own standard concept: Weibo's $324M of convertible senior notes sat
+    # beside its senior notes and loans and were left out of debt and EV.
+    debt_stds = {"ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt", "ConvertibleDebtNonCurrent"}
 
     def leases_only(r):
         # Lease liabilities mapped as debt: Watsco's "Current portion of lease liabilities" (operating leases)
@@ -234,7 +283,8 @@ def balance_lines(df, col) -> dict:
     # us-gaap LongTermDebt (unlike LongTermDebtNoncurrent) already includes the current portion:
     # when it is the long-term line, the current portion is not added again.
     lt_total = any(str(r["concept"]).endswith("_LongTermDebt") and r.get("standard_concept") == "LongTermDebt" for _, r in df.iterrows())
-    debt, dl = total(("ShortTermDebt", "LongTermDebt") if lt_total else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt"))
+    debt, dl = total(("ShortTermDebt", "LongTermDebt", "ConvertibleDebtNonCurrent") if lt_total
+                     else ("ShortTermDebt", "CurrentPortionOfLongTermDebt", "LongTermDebt", "ConvertibleDebtNonCurrent"))
     # UK-style balance sheets print liabilities as negative numbers (Diageo, AstraZeneca): debt read as -19,062
     # and EV subtracted it. Liability lines are taken as amounts.
     liab_neg = any(r.get("standard_concept") in ("Liabilities", "CurrentLiabilitiesTotal", "NonCurrentLiabilitiesTotal")
@@ -568,13 +618,9 @@ def snapshot(c, f, all_filings) -> dict:
     if da_lab and not re.fullmatch(r"(?i)depreciation,? (depletion )?and amortization", da_lab.strip()):
         notes.append(f'D&A = "{da_lab}"')
     # EBIT: operating income as reported; without one, pretax income + interest expense, and say so
-    if is_num(lines.get("op_income")):
-        lines["ebit"] = lines["op_income"]
-    elif is_num(lines.get("pretax")) and is_num(lines.get("interest")):
-        lines["ebit"] = lines["pretax"] + lines["interest"]
-        notes.append("no operating income line: EBIT = pretax income + interest expense")
-    else:
-        lines["ebit"] = None
+    lines["ebit"], ebit_note = built_ebit(lines)
+    if ebit_note:
+        notes.append(ebit_note)
     if not is_num(lines.get("gross_profit")) and is_num(lines.get("revenue")) and is_num(lines.get("cogs")):
         lines["gross_profit"] = lines["revenue"] - lines["cogs"]
     lines["ebitda"] = lines["ebit"] + lines["da"] if is_num(lines.get("ebit")) and is_num(lines.get("da")) else None
