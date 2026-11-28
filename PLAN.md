@@ -148,3 +148,7 @@ and a test.
   debt 168 of 192.
 - 18:53 Sixth review (the first comp set again, as of a valuation date): quarters --as-of, pack's flags,
   P/TBV n/m for thin tangible book, low-interest flag, --which on 10-Qs. Fixed.
+- 19:30 Foreign-filer sweep (30 20-F and 40-F filers): UK balance sheets print liabilities negative, so
+  Diageo's and AstraZeneca's EV subtracted their debt; BHP's "interest bearing liabilities"; TotalEnergies'
+  interest under its own concept. Fixed; US filers unchanged.
+- 19:40 Final: eval 57 of 57, 29 offline tests, smoke test 21 tools, final zip in the proxied container.
