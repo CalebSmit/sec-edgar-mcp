@@ -92,23 +92,23 @@ def income_lines(df, col) -> dict:
     # NetInterestIncome, not InterestExpense, so no EBIT could be built and its EBITDA was blank; and pretax +
     # interest alone would have counted $78M of other income as operating. Both lines are kept, signed.
     L["net_interest_exp"], L["other_nonop_income"], L["interest_noted"] = None, None, 0.0
-    if True:      # the net interest line always (interest coverage uses it); other non-operating income only without an operating income line
-        for _, r in df.iterrows():
-            name, v, lab = str(r["concept"]).split("_")[-1], r.get(col), str(r.get("label", ""))
-            if not is_num(v) or lab.strip().lower().startswith("total"):
-                continue
-            if name in ("InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet", "InterestRevenueExpenseNet") \
-                    and L["net_interest_exp"] is None:
-                L["net_interest_exp"] = _net_interest(lab, v, L.get("op_income"), L.get("pretax"))
-            elif not is_num(L.get("op_income")) and (
-                    r.get("standard_concept") in ("NonoperatingIncomeExpense", "LossOnDebtExtinguishment")
-                    or name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
-                                "OtherNonoperatingExpense")):
-                # every non-operating line the statement shows, not only "other income": Honeywell's nine months
-                # held a gain on deconsolidating a subsidiary that put its EBITDA margin at 59%
-                amt = _income_amount(lab, v)
-                if amt:
-                    L["other_nonop_income"] = (L["other_nonop_income"] or 0.0) + amt
+    # the net interest line always (interest coverage uses it); other non-operating income only without an operating income line
+    for _, r in df.iterrows():
+        name, v, lab = str(r["concept"]).split("_")[-1], r.get(col), str(r.get("label", ""))
+        if not is_num(v) or lab.strip().lower().startswith("total"):
+            continue
+        if name in ("InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet", "InterestRevenueExpenseNet") \
+                and L["net_interest_exp"] is None:
+            L["net_interest_exp"] = _net_interest(lab, v, L.get("op_income"), L.get("pretax"))
+        elif not is_num(L.get("op_income")) and (
+                r.get("standard_concept") in ("NonoperatingIncomeExpense", "LossOnDebtExtinguishment")
+                or name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
+                            "OtherNonoperatingExpense")):
+            # every non-operating line the statement shows, not only "other income": Honeywell's nine months
+            # held a gain on deconsolidating a subsidiary that put its EBITDA margin at 59%
+            amt = _income_amount(lab, v)
+            if amt:
+                L["other_nonop_income"] = (L["other_nonop_income"] or 0.0) + amt
     if not is_num(L.get("op_income")) and not is_num(L.get("interest")) and not is_num(L.get("net_interest_exp")):
         by = _note_values(df, col)
         hit = next((by[n][1] for n in INTEREST_NOTE if n in by), None)
@@ -1610,11 +1610,10 @@ def ebitda_margin_bridge(tickers: list[str], include_mdna: bool = True, as_of: s
         cols = ["Gross margin", "SG&A", "R&D", "Other operating items", "Operating margin", "D&A add-back"]
         bridge.append([t, bps(b.get("total"))] + [bps(parts.get(k)) if k in parts else "" for k in cols])
         notes = list(dict.fromkeys(now["notes"] + [n for n in prev["notes"] if not n.startswith(("shares are the sum", "D&A ="))]))
-        if not now["basis"].startswith("FY") or True:
-            try:      # results released since, a later agreement, a stale report (the multiples said so; margins did not)
-                notes += [n for n in context_flags(c, now, as_of) if n.startswith(("results for", "a material agreement", "the latest report"))]
-            except Exception:
-                pass
+        try:      # results released since, a later agreement, a stale report (the multiples said so; margins did not)
+            notes += [n for n in context_flags(c, now, as_of) if n.startswith(("results for", "a material agreement", "the latest report"))]
+        except Exception:
+            pass
         NOTES[t] = list(notes)
         data.append({"ticker": t, "company": c.name, "basis_latest": now["basis"], "basis_prior": prev["basis"],
                      "revenue_prior": ra, "revenue_latest": rb, "revenue_growth": g,

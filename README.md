@@ -55,9 +55,16 @@ Example prompts in Claude.ai:
   compared with the filing for the same fiscal period a year earlier.
 - **EBITDA** is reported operating income plus D&A from the cash flow
   statement, unadjusted. D&A is the combined line if there is one; otherwise it
-  is depreciation plus amortization of intangibles. Taking depreciation alone
-  understated AGCO's D&A. Companies without an operating income line use
-  pretax income plus interest expense, and the output says so.
+  is depreciation plus amortization of intangibles (under whatever caption or
+  company tag: a broker's bare "Amortization" is its acquired intangibles).
+  Where the cash flow statement shows none, the figure tagged in the notes is
+  used and named. Companies without an operating income line use pretax income
+  plus interest expense, less every non-operating line the statement shows (or
+  revenue less total operating expenses when there is no pretax line either),
+  and the output says which.
+- **A loss is a loss.** A line captioned "Net loss" is printed as a positive
+  number; it is read from the element's own sign, not the caption's.
+- **Revenue** is net of excise taxes where the statement shows both.
 - **Signs:** filers differ. Caterpillar shows costs as positive numbers and
   Terex's 10-Q as negative. Each statement is normalized to costs-positive
   before anything is compared.
@@ -66,9 +73,15 @@ Example prompts in Claude.ai:
   story. A last line states anything the listed lines don't explain.
 - **EV** = price x cover-page shares + debt (short-term, current portion and
   long-term, never counting the current portion twice; operating leases
-  excluded) + preferred + noncontrolling interest - cash and marketable
-  securities. Cover-page shares are checked against the balance sheet's count.
-  Captive finance debt is included; adjust if your convention excludes it.
+  excluded, by the caption and not the tag) + preferred + noncontrolling
+  interest - cash, short-term investments and current marketable securities.
+  Shares are the parent's (a subsidiary co-registrant's are not added) and are
+  checked against the balance sheet's count. Captive finance debt is included
+  and flagged. The multiples and the pack print the lines used for each
+  company, so debt can be checked against the debt note.
+- **Recasts.** After a spin-off or sale, the year-earlier period is taken as
+  the later filing restates it; where no twelve months on one basis exist yet,
+  year to date is compared with year to date and labelled as such.
 
 - **Statements are as reported.** They are built from the XBRL statements
   in the company's own 10-Ks, not the SEC's pooled "company facts". In
@@ -106,6 +119,11 @@ Example prompts in Claude.ai:
 - **P/E** uses net income to common shareholders, from continuing operations
   when there are discontinued ones, and is flagged when non-operating items
   are over a quarter of pretax income. Banks get P/TBV and P/B, not EV multiples.
+- **Around the figures**, the multiples and the margin bridge say what a table
+  cannot: a finance arm inside the debt, a deal closed after the share count,
+  results or a material agreement filed after the latest 10-Q, a merger proxy
+  on file (the price is then a deal price), a report more than a year old, a
+  possible Up-C. A company left out of a table is named with the reason.
 - **What the output flags**, so a move is not read as the business changing:
   acquisitions inside the window (not pro forma; from 8-K item 2.01 or cash
   paid above 2% of revenue), 53-week years, year-earlier figures the latest
@@ -113,26 +131,22 @@ Example prompts in Claude.ai:
   fiscal calendar change (then the latest fiscal year is used, never a spliced
   LTM), one-time items management names with amounts, share classes that are
   not one-for-one.
-- **Checked by an evaluation set:** `eval/questions.py` holds 57 analyst
-  questions across industries whose filings differ (machinery, software,
-  retail with 52/53-week years, banks, insurers, REITs, a spin-off, a recent
-  IPO, 20-F and 40-F filers); `python eval/run.py` runs them and writes
-  `eval/report.md` (57 of 57 pass). `eval/crosscheck.py` rebuilds LTM revenue,
-  operating income, D&A and net income from company facts (`--debt`: total
-  debt) and flags differences. Over 230 companies, where companyfacts has the
-  figure, LTM revenue matches exactly in 430 of 452 cases, operating income in
-  369 of 389, net income in 378 of 423 (the rest mostly preferred dividends and
-  noncontrolling interests, which the reference includes) and debt in 168 of
-  192 (finance leases and lines the reference leaves out). The differences left
-  were read one by one; most are recasts or the reference's own gaps.
-  `eval/sweep.py` runs margins and ratios over any list of companies (about 270
-  were swept, in every sector; `--as-of` for a past date). `eval/sandbox_test.sh` runs the Skill in a clean
-  container whose only way out is a TLS-intercepting proxy (14 of 14 commands).
-- **Reviewed by six analyst passes:** agents playing an analyst (or Claude
-  answering one) ran comp sets in pumps, software and consumer, building-
-  products distribution, small-cap specialty vehicles, and banks, brokers,
-  REITs and foreign filers, with only SKILL.md to go on. Each problem they
-  found is fixed and named in the commit log.
+- **Checked five ways** (`eval/`, `lab/`, and `lab/NOTEBOOK.md` for what each found):
+  1. *An evaluation set*: `eval/questions.py`, EVAL_N analyst questions across industries whose filings differ;
+     `python eval/run.py` writes `eval/report.md` (EVAL_PASS of EVAL_N pass).
+  2. *A second source*: `eval/crosscheck.py` rebuilds LTM revenue, operating income, D&A, net income and debt from
+     the SEC's company facts. On 250 companies drawn at random by size (`lab/random_sample.py`), where company
+     facts has a figure: CROSS_LINE. The differences left were read one by one: foreign filers (company facts holds
+     a dollar translation), preferred dividends and noncontrolling interests, and the reference's own gaps.
+  3. *Past valuation dates*: forty companies as of 2012, 2015, 2018, 2020 and 2022 (`lab/as_of_history.sh`).
+  4. *Simulated analysts*: thirteen passes by agents given only SKILL.md and a request written the way people
+     write them (a private HVAC distributor, a 2019 litigation date, a 2016 estate, insurance brokers, software,
+     REITs, banks, utilities). What they found is in `lab/BACKLOG.md` and the commit log.
+  5. *The sandbox*: `eval/sandbox_test.sh` runs the built zip in a clean container whose only way out is a
+     TLS-intercepting proxy, the last command as an ordinary user from a read-only skill folder (SANDBOX_LINE);
+     `lab/fault_test.sh` makes that proxy fail seven ways (throttle page, blocked domain, 429, 500, a block page
+     under status 200, a stall, one request in three failing) to check the message each gives;
+     `lab/pyver_test.sh` runs it on Python 3.10, 3.11 and 3.13.
 
 The Skill has one more command, `pack`, which writes the whole comp set (margin bridge, ratios, multiples-ready EV
 bridge when prices are given) into one formatted workbook with a Sources sheet. A file of tickers (`comps.txt`) can
@@ -172,6 +186,11 @@ The Skill's commands (`scripts/sec.py`; SKILL.md tells Claude which to use for w
 | `ratios` leverage, returns, working capital | `notes` notes to the statements | `fulltext` across all of EDGAR |
 | `multiples` the GPC table, live in Excel | `facts`, `history` any tagged figure | `changes` what is new this year |
 | `pack` all of it in one workbook | `owners` insiders and 5% holders | `section` any item by number |
+|  |  | `doctor` what is wrong when nothing works |
+
+For the people who will use it: [docs/USING.md](docs/USING.md) (how to ask, what to check, what it cannot do).
+For the Owner: [docs/ADMIN.md](docs/ADMIN.md) (the contact line, network access, what to expect with many users).
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 Tested in a clean `python:3.12-slim` container whose only way out is a TLS-intercepting proxy
 (`eval/sandbox_test.sh`): `pip install` about 2.5 minutes through the proxy, margins for four companies
