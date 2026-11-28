@@ -512,6 +512,9 @@ def snapshot(c, f, all_filings) -> dict:
         if ni is not None:
             lines["net_income"] = ni
             lines["net_income_cont"] = ni - (lines.get("disc_ops") or 0)
+        elif is_num(lines.get("net_income")):
+            notes.append("LTM net income adds lines tagged differently in the 10-K and the 10-Q (no one net income concept "
+                         "is in all three columns): check it against the filings before using P/E")
         kmap = {r["concept"]: r.get(kcol) for _, r in kinc.iterrows()}
         is_rows = []
         pmap = {r["concept"]: r.get(pi_col) for _, r in pinc.iterrows()}
