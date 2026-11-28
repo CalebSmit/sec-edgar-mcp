@@ -479,6 +479,15 @@ class BuiltEbitTests(unittest.TestCase):
         self.assertAlmostEqual(ebit, 1212.6 - 903.4 - 112.2, places=1)      # 197.0: what an analyst would compute
         self.assertIn("other non-operating", note)
 
+    def test_net_interest_sign(self):
+        import analysis
+        n = analysis._net_interest
+        self.assertEqual(n("Interest expense, net", -64.0, 869.0, 805.0), 64.0)                          # Ferguson
+        self.assertEqual(n("Interest Income (Expense), Nonoperating, Net", 93.6, 448.9, 355.3), 93.6)      # Wesco
+        self.assertEqual(n("Interest income, net", 20.0, 100.0, 120.0), -20.0)                           # net income, by arithmetic
+        self.assertEqual(n("Interest expense, net", -36.8, None, 238.7), 36.8)                           # no operating income: caption
+        self.assertEqual(n("Interest income (expense), net", -62.9, None, 342.2), 62.9)
+
     def test_captions_decide_the_sign(self):
         import analysis
         e = analysis._expense_positive

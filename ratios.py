@@ -104,9 +104,7 @@ def compute(L: dict, B: dict, days: float = 365.0) -> dict:
         "Debt ($M)": debt, "Cash ($M)": cash,
         "Debt / EBITDA": _div(debt, ebitda) if is_num(ebitda) and ebitda > 0 else None,
         "Net debt / EBITDA": _div(debt - (cash or 0), ebitda) if is_num(debt) and is_num(ebitda) and ebitda > 0 else None,
-        # net interest expense when the statement shows only that (Thor: "Interest expense, net")
-        "EBIT / interest": _div(ebit, L.get("interest") if is_num(L.get("interest")) else
-                                (L.get("net_interest_exp") if is_num(L.get("net_interest_exp")) and L["net_interest_exp"] > 0 else None)),
+        "EBIT / interest": _div(ebit, L.get("interest_eff")),
         "Debt / equity": _div(debt, eq) if is_num(eq) and eq > 0 else None,
         "Current ratio": _div(B.get("cur_assets"), B.get("cur_liab")),
         "ROIC (after tax)": _div(nopat, invested) if is_num(invested) and invested > 0 else None,
@@ -171,10 +169,14 @@ def company_ratios(ticker: str, years: int = 3, as_of: str | None = None) -> dic
         if not is_num(flows[e].get("da")):
             notes.add("EBITDA is blank: the cash flow statement shows no D&A line (Novartis nets it inside 'non-cash items'); "
                       "find it with notes X depreciation or facts X depreciation")
-        if is_num(flows[e].get("interest")) and is_num(b.get("debt")) and b["debt"] > 0 and flows[e]["interest"] / b["debt"] < 0.015:
+        if is_num(flows[e].get("interest")) and is_num(b.get("debt")) and b["debt"] > 0 and flows[e]["interest"] / b["debt"] < 0.015                 and (_ebit(flows[e])[0] or 0) > 0:      # (it had printed beside Craft Brew Alliance's -5.0x)
             notes.add("EBIT / interest is high because interest is under 1.5% of debt: the line may be net of interest income "
                       "(Xylem's 57x); check notes X debt for the gross interest")
-        if not is_num(flows[e].get("interest")):
+        net = flows[e].get("net_interest_exp")
+        if not is_num(flows[e].get("interest")) and is_num(net) and net > 0:
+            notes.add("EBIT / interest uses net interest expense: the income statement shows interest net of interest income, "
+                      "so coverage is somewhat overstated against gross interest (see notes X debt)")
+        elif not is_num(flows[e].get("interest")):
             notes.add("EBIT / interest is blank: the income statement has no interest expense line (it may be netted in "
                       "other income; see notes X debt)")
         if is_num(b.get("debt")) and is_num(b.get("equity")) and b["debt"] + b["equity"] - (b.get("cash") or 0) <= 0:

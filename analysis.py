@@ -92,15 +92,15 @@ def income_lines(df, col) -> dict:
     # NetInterestIncome, not InterestExpense, so no EBIT could be built and its EBITDA was blank; and pretax +
     # interest alone would have counted $78M of other income as operating. Both lines are kept, signed.
     L["net_interest_exp"], L["other_nonop_income"], L["interest_noted"] = None, None, 0.0
-    if not is_num(L.get("op_income")):
+    if True:      # the net interest line always (interest coverage uses it); other non-operating income only without an operating income line
         for _, r in df.iterrows():
             name, v, lab = str(r["concept"]).split("_")[-1], r.get(col), str(r.get("label", ""))
             if not is_num(v) or lab.strip().lower().startswith("total"):
                 continue
             if name in ("InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet", "InterestRevenueExpenseNet") \
                     and L["net_interest_exp"] is None:
-                L["net_interest_exp"] = v if _expense_positive(lab, False) else -v
-            elif name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
+                L["net_interest_exp"] = _net_interest(lab, v, L.get("op_income"), L.get("pretax"))
+            elif not is_num(L.get("op_income")) and name in ("OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense", "OtherNonoperatingIncome",
                           "OtherNonoperatingExpense") and L["other_nonop_income"] is None:
                 L["other_nonop_income"] = -v if _expense_positive(lab, name == "OtherNonoperatingExpense") else v
     if not is_num(L.get("op_income")) and not is_num(L.get("interest")) and not is_num(L.get("net_interest_exp")):
@@ -108,6 +108,10 @@ def income_lines(df, col) -> dict:
         hit = next((by[n][1] for n in INTEREST_NOTE if n in by), None)
         if is_num(hit):
             L["interest"], L["interest_noted"] = abs(hit), 1.0
+    # one interest figure per period for coverage: gross where the statement shows it, else net. Molson Coors'
+    # 10-K shows gross interest and its 10-Q only net, so neither line alone could make an LTM.
+    L["interest_eff"] = L["interest"] if is_num(L.get("interest")) else (
+        L["net_interest_exp"] if is_num(L.get("net_interest_exp")) and L["net_interest_exp"] > 0 else None)
     L["no_interest_anywhere"] = 1.0 if not is_num(L.get("op_income")) and not is_num(L.get("interest"))         and not is_num(L.get("net_interest_exp")) and getattr(df, "attrs", {}).get("accession") else 0.0
     if not is_num(L.get("revenue")):
         # The top line under the company's own concept, which no standard concept covers: Exxon's
@@ -153,6 +157,25 @@ def _expense_positive(label: str, default: bool) -> bool:
     if e >= 0:
         return True
     return default
+
+
+def _net_interest(label: str, v: float, op, pretax) -> float:
+    """Net interest expense (positive = expense) from a net interest line. Captions and signs do not agree
+    across filers: Ferguson shows "Interest expense, net" as -64, Wesco the standard caption "Interest Income
+    (Expense), Nonoperating, Net" as +94, and both are expenses. Where operating and pretax income are both
+    on the statement the arithmetic decides (pretax = operating income - net interest expense, nearly);
+    otherwise the caption."""
+    if is_num(op) and is_num(pretax) and v:
+        return abs(v) if abs((op - abs(v)) - pretax) <= abs((op + abs(v)) - pretax) else -abs(v)
+    lab = label.lower()
+    if re.search(r"\((income|gain)s?\)", lab):
+        return v
+    if re.search(r"\((expense|loss)(es)?\)", lab):
+        return -v
+    i, e = lab.find("income"), lab.find("expense")
+    if e >= 0 and (i < 0 or e < i):
+        return abs(v)            # "Interest expense, net", whatever sign it is printed with
+    return -v
 
 
 def built_ebit(L: dict) -> tuple[float | None, str]:
@@ -833,8 +856,10 @@ def snapshot(c, f, all_filings) -> dict:
     if cls:
         parts = ", ".join(f"{lab} {n / 1e6:,.1f}M" for lab, n in cls)
         big, small = max(n for _, n in cls), min(n for _, n in cls)
-        warn = (" The counts differ by more than 100x, so the classes are probably not one-for-one (Berkshire's A converts "
-                "into 1,500 B): price each class, or convert to one class, before using the market cap.") if small and big / small > 100 else ""
+        # (a small class is usually a founders' or convertible class at one price, as Constellation's Class 1: only
+        # a 1,000-fold gap, as between Berkshire's A and B, suggests different prices)
+        warn = (" The counts differ by more than 1,000x: check whether the classes trade at one price (Berkshire's A converts "
+                "into 1,500 B) before using the market cap.") if small and big / small > 1000 else ""
         notes.append(f"shares are the sum of {len(cls)} classes ({parts}), all at one price.{warn}")
     return {"filing": f, "used": used, "currency": st.get("currency", "USD"), "basis": basis, "is_rows": is_rows, "between": between, "period_end": str(tools.period(f))[:10], "lines": lines,
             "bs": balance_lines(bs, bcol), "bs_date": str(bcol)[:10], "shares": shares, "shares_date": shares_date, "notes": notes}

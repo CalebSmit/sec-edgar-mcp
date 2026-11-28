@@ -260,6 +260,15 @@ def _fmt(v, unit: str) -> str:
     u = (unit or "").lower()
     if not is_num(v):
         return str(v)
+    # Filers name units freely: Boston Beer's "Unit_USD" printed 1.057e+09, Watsco's "U_shares" 5.74e+04, and
+    # "U_UnitedStatesOfAmericaDollarsShare" is dollars per share.
+    dollars = "usd" in u or "dollars" in u
+    if "share" in u and dollars:
+        return f"${v:,.2f} per share"
+    if "share" in u:
+        return f"{v / 1e6:,.2f}M shares" if abs(v) >= 1e5 else f"{v:,.0f} shares"
+    if dollars and not CURRENCY_UNIT.search(u):
+        return f"${v / 1e6:,.1f}M" if abs(v) >= 1e5 else f"${v:,.2f}"
     m = CURRENCY_UNIT.search(u)          # filings name units many ways: "usd", "iso4217:EUR", "Unit_Standard_EUR_x8f..."
     if m and "shares" not in u and "per" not in u:
         u = m.group(1).lower()
@@ -272,7 +281,8 @@ def _fmt(v, unit: str) -> str:
         return f"{v:.4g}" + (f" ({v * 100:.1f}%)" if abs(v) <= 1.5 else "")
     if "shares" in u and abs(v) >= 1e5:
         return f"{v / 1e6:,.2f}M shares"
-    return f"{v:,.4g} {unit}".strip()
+    plain = re.sub(r"^(u_|unit_?)", "", unit or "", flags=re.I)
+    return (f"{v:,.0f}" if abs(v) >= 1000 else f"{v:,.4g}") + (f" {plain}" if plain else "")
 
 
 def find_facts(ticker: str, keyword: str, form: str | None = None, which: str | None = None, limit: int = 40) -> str:
