@@ -216,7 +216,8 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
   investment income: find it (`footnotes X "gain"`) before using the multiple.
 - *The right company:* check the name in each output's heading is the one the user meant. Tickers are reused:
   "PARA" now belongs to Parabolic Technologies, not Paramount. If in doubt, `search` the name first.
-- *A company you cannot find:* its ticker changed (search the name for the new one), or it was taken over
+- *A company you cannot find:* it was renamed (search finds current names only: `fulltext "Old Name"` shows who
+  files under it now), its ticker changed (search the name for the new one), or it was taken over
   (`search` its name for the CIK and use that with `--as-of`), or it stopped filing with the SEC (`filings`
   says when its last report was). A misspelt name is matched to the closest listed company: check the heading.
 - `profile`, `notes`, `footnotes`, `owners`, `changes` take one ticker each: run them in turn for a comp set.

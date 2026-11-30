@@ -135,3 +135,23 @@ impairment (now said in a note; the line cannot be split), the restatement notic
 through a "Total long-term obligations" line (304.5, now 27.6), the workbook showed "n/m" where the Markdown
 showed 0.0x for a company with no debt, the screen warned of a partial listing when a code simply had no filers,
 and a company with no ticker could not carry its old symbol as a label (now `BREW=892222`).
+
+## E8c, the two that finished later (2026-11-29)
+
+Banks, brokers and utilities again: 29 figures checked, 24 matched. Healthcare, an ESOP update, snack foods with
+foreign names, and a manager checking two Oshkosh numbers: 27 checked, 25 matched. What did not match, fixed the
+same evening: MGE Energy's EV held a noncontrolling interest tagged for its subsidiary registrant (now flagged as a
+combined filing; which lines are the parent's cannot be told from the statement), United Bancorp's cash was its
+parts plus their subtotal (140.5 for 70.2), Otter Tail's 103.5 legal settlement sat in EBITDA with no word (one-time
+lines over 5% of EBITDA are now named beside the multiples), Twin Disc's EV used the prior-year balance sheet (the
+statement came back without the period-end column; now rebuilt from the tagged balances), J&J Snack Foods'
+amortization was left out of D&A, and a search for "select medical" returned Outset Medical.
+
+Left as they are: Baldwin's current portion of debt (20.1) is not a line on its balance sheet; a company renamed
+(Lancaster Colony to Marzetti, Allied Motion to Allient) is not found by its old name, and the instructions say to
+use full-text search for it; the `financials` command has no balance sheet for the latest 10-Q (`facts` has it).
+
+## Where it stands
+
+Eval 71 of 71. Offline tests 57. Sandbox 20 of 20 behind the proxy, the last as an ordinary user from a read-only
+skill folder. Fault test: seven failure modes, no traceback and no figure from a bad response.

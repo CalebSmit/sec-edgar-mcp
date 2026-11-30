@@ -4,8 +4,8 @@ The version is printed in every answer's Source block and by `sec.py doctor`.
 
 ## 1.1.0 (2026-11-28)
 
-Found by a lab day: 400 companies drawn at random, forty companies at five past valuation dates, seven simulated
-analysts given only SKILL.md, and a proxy made to fail seven ways. `lab/NOTEBOOK.md` has the experiments.
+Found by a lab day: 250 companies drawn at random (run before and after), forty companies at five past valuation
+dates, ten simulated analysts given only SKILL.md, and a proxy made to fail seven ways. `lab/NOTEBOOK.md` has the experiments.
 
 **Figures that were wrong**
 - A line captioned "Net loss" or "Loss from operations" and printed positive was read as a profit.
@@ -18,6 +18,13 @@ analysts given only SKILL.md, and a proxy made to fail seven ways. `lab/NOTEBOOK
   year; where no LTM on one basis exists, year to date is compared with year to date and says so.
 - EBIT without an operating income line now removes every non-operating line the statement shows, and handles a
   net interest line whichever way it is signed.
+
+- A "Total long-term obligations" line that adds operating leases to borrowings is no longer taken as debt.
+- A subsidiary co-registrant's shares are not added to the parent's (Alliant, MGE Energy); a combined filing is flagged.
+- A 16-week first quarter is read as the year to date (restaurant chains were dropped from a set).
+- A balance sheet rendered without its period-end column is rebuilt from the filing's tagged balances.
+- Cash parts listed beside their subtotal are not added to it; a US bank's deposits are not debt.
+- Free cash flow deducts capitalized software.
 
 **Blanks filled**
 - D&A and interest tagged only in the notes (GSK, Vodafone, Rio Tinto, Masco; Pfizer 2012).
@@ -34,6 +41,13 @@ analysts given only SKILL.md, and a proxy made to fail seven ways. `lab/NOTEBOOK
 - Flags: a finance arm inside the debt, a deal closed after the share count, results released since the latest
   10-Q, a merger proxy on file, a possible Up-C.
 - A note whose tables are lost is cut from the filing's text.
+- `screen` lists every annual-report filer under a code (it stopped at the letter C), with total assets and a
+  state filter; banks get ROA and the efficiency ratio; statistics leave out multiples over 100x; the workbook
+  has a live debt / EBITDA column, the valuation date on each sheet and print setup.
+- One-time lines inside EBITDA (a settlement, an impairment, restructuring) are named beside the multiples; a
+  restatement notice, a company left out of a table and a combined amortization-and-impairment line are flagged.
+- `LABEL=CIK` keeps an old symbol as the row label; a spreadsheet goes to a writable folder when the skill's is
+  read-only; on Python 3.10 the install falls back to a version that runs there.
 - A 429 from the SEC is waited out and retried; every failure has one message for its own cause.
 - The install is pinned (`edgartools==6.4.0`).
 

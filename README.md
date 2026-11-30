@@ -132,18 +132,18 @@ Example prompts in Claude.ai:
   LTM), one-time items management names with amounts, share classes that are
   not one-for-one.
 - **Checked five ways** (`eval/`, `lab/`, and `lab/NOTEBOOK.md` for what each found):
-  1. *An evaluation set*: `eval/questions.py`, EVAL_N analyst questions across industries whose filings differ;
-     `python eval/run.py` writes `eval/report.md` (EVAL_PASS of EVAL_N pass).
+  1. *An evaluation set*: `eval/questions.py`, 71 analyst questions across industries whose filings differ;
+     `python eval/run.py` writes `eval/report.md` (71 of 71 pass).
   2. *A second source*: `eval/crosscheck.py` rebuilds LTM revenue, operating income, D&A, net income and debt from
      the SEC's company facts. On 250 companies drawn at random by size (`lab/random_sample.py`), where company
-     facts has a figure: CROSS_LINE. The differences left were read one by one: foreign filers (company facts holds
+     facts has a figure: revenue 251 of 264, operating income 246 of 258, net income 226 of 277, debt 82 of 94. The differences left were read one by one: foreign filers (company facts holds
      a dollar translation), preferred dividends and noncontrolling interests, and the reference's own gaps.
   3. *Past valuation dates*: forty companies as of 2012, 2015, 2018, 2020 and 2022 (`lab/as_of_history.sh`).
-  4. *Simulated analysts*: thirteen passes by agents given only SKILL.md and a request written the way people
+  4. *Simulated analysts*: sixteen passes by agents given only SKILL.md and a request written the way people
      write them (a private HVAC distributor, a 2019 litigation date, a 2016 estate, insurance brokers, software,
      REITs, banks, utilities). What they found is in `lab/BACKLOG.md` and the commit log.
   5. *The sandbox*: `eval/sandbox_test.sh` runs the built zip in a clean container whose only way out is a
-     TLS-intercepting proxy, the last command as an ordinary user from a read-only skill folder (SANDBOX_LINE);
+     TLS-intercepting proxy, the last command as an ordinary user from a read-only skill folder (20 of 20 commands);
      `lab/fault_test.sh` makes that proxy fail seven ways (throttle page, blocked domain, 429, 500, a block page
      under status 200, a stall, one request in three failing) to check the message each gives;
      `lab/pyver_test.sh` runs it on Python 3.10, 3.11 and 3.13.
