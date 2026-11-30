@@ -27,7 +27,7 @@ Organization settings > Capabilities > Code execution > network egress. Allow:
 | Domain | Why |
 |---|---|
 | `www.sec.gov`, `data.sec.gov`, `efts.sec.gov` | Filings, company data, full-text search |
-| Package managers (PyPI: `pypi.org`, `files.pythonhosted.org`) | `pip install edgartools openpyxl`, once per chat |
+| Package managers (PyPI: `pypi.org`, `files.pythonhosted.org`) | Only if the sandbox lacks pandas, numpy, pyarrow or lxml: setup then downloads those. Everything else is in the zip. |
 | `query1.finance.yahoo.com` (optional) | The unofficial price fallback when a user gives no prices. Leave it out to force licensed prices: the tool then asks for them. |
 
 ## 3. Upload and share
@@ -46,8 +46,14 @@ In a new chat: "Run the sec-edgar doctor." Every line should pass. Then: "Tradin
   session holds itself to a few a second and backs off when told to. If many people run large comp sets in the
   same minute, some will see "The SEC is limiting requests": the fix is to wait a minute. A block lasts about
   ten minutes and lifts by itself.
-- **Nothing is stored between chats.** Each chat installs the packages again (half a minute to two minutes)
-  and fetches filings fresh. Within a chat, filings already read are reused.
+- **Nothing is stored between chats.** Each chat installs the packages again, from files inside the zip: a few
+  seconds where the sandbox already has pandas, numpy, pyarrow and lxml, and one to two minutes where it has to
+  download any of those. `setup` prints which happened ("Ready in 5 s (from the skill's own files, nothing
+  downloaded)"). Filings are fetched fresh; within a chat, filings already read are reused.
+- **The zip is about 24 MB** because it carries compiled packages for Python 3.11, 3.12 and 3.13. If the upload
+  is refused for size, ask Claude to "run the sec-edgar doctor" with any earlier build to see the sandbox's
+  Python, then build for that one alone: `python build_skill.py --user-agent "..." --pythons 3.12` (about
+  13 MB). `--no-wheels` gives the 120 KB zip that downloads everything in each chat.
 - **No client data leaves the chat.** The skill sends only company identifiers and search words to sec.gov
   (and a ticker to Yahoo if that fallback is allowed). It has no account, key or database.
 - **Versions are pinned** (`edgartools==6.4.0`), so an upstream release cannot change answers overnight. Test a

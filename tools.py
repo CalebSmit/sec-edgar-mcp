@@ -18,7 +18,7 @@ import threading
 from collections import OrderedDict
 from datetime import date
 
-__version__ = "1.2.0"   # shown in every Source block and by `sec.py doctor`, so a pasted answer says which build made it
+__version__ = "1.3.0"   # shown in every Source block and by `sec.py doctor`, so a pasted answer says which build made it
 
 # Must be set before edgar is imported: its shared rate limiter reads it once.
 # The SEC allows 10 requests a second per IP; 8 leaves headroom when several

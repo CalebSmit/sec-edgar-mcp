@@ -19,6 +19,7 @@
     python sec.py changes OSK 1A [--form 10-K] [--which 2025]
     python sec.py ask "what is driving margins" OSK [CAT DE] [--years 5] [--forms 8-K] [--as-of 2025-12-31]
     python sec.py whoami you@yourfirm.com     # your own address to the SEC for this conversation (else the firm's)
+    python sec.py setup             # once per conversation: installs the packages from the skill's own files
     python sec.py doctor            # what is wrong when nothing works: packages, contact line, proxy, each domain
 
 Prints Markdown. The SEC contact line comes from SEC_EDGAR_USER_AGENT, or
@@ -78,6 +79,76 @@ if sys.argv[1:2] == ["whoami"]:
     sys.exit(whoami(sys.argv[2:]))
 
 PINS = "edgartools==6.4.0 openpyxl"   # the versions tested; on Python 3.10 or older: pip install -q edgartools openpyxl
+WHEELS = HERE / "wheels"      # edgartools and its small dependencies, put in the zip by build_skill.py
+LARGE = ("pandas", "numpy", "pyarrow", "lxml")      # not in the zip (86 MB): a data sandbox has them
+
+
+def _ready() -> str:
+    """Empty when the packages import, else what failed. In a new process: this one may have a stale view."""
+    import subprocess
+    r = subprocess.run([sys.executable, "-c", "import edgar, openpyxl, pandas, lxml, pyarrow"], capture_output=True, text=True)
+    return "" if r.returncode == 0 else (r.stderr.strip().splitlines() or ["import failed"])[-1]
+
+
+def _pip(*args: str) -> tuple[bool, str]:
+    import subprocess
+    base = [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-warn-script-location"]
+    err = ""
+    for extra in ([], ["--break-system-packages"]):      # the second only where pip asks for it: an old pip rejects the flag
+        r = subprocess.run(base + extra + list(args), capture_output=True, text=True)
+        if r.returncode == 0:
+            return True, ""
+        err = r.stderr.strip()
+        if "externally-managed" not in err:
+            break
+    return False, err[-600:]
+
+
+def setup(quiet: bool = False) -> int:
+    """Install what the skill needs, from the zip's own wheels where it can. A sandbox is new each conversation,
+    and from PyPI this took up to two minutes of every chat's first answer: forty packages, each a request."""
+    import re
+    import time
+    t0 = time.time()
+    say = (lambda *a: None) if quiet else print
+    if not _ready():
+        say("Ready: the packages were already installed.")
+        return 0
+    how, fetched = "", []
+    w = str(WHEELS)
+    if WHEELS.is_dir() and any(WHEELS.glob("edgartools-*.whl")):
+        ok, _ = _pip("--no-index", "--find-links", w, *PINS.split())
+        if not ok:
+            # The sandbox's own pandas, pyarrow or lxml may be older than edgartools asks for, or missing. Install
+            # edgartools without its requirements, then each bundled package the sandbox lacks, and fetch only
+            # the large ones that are not there at all.
+            names = sorted({re.sub(r"[-_.]+", "-", f.name.split("-")[0]).lower() for f in WHEELS.glob("*.whl")} - {"edgartools"})
+            ok, _ = _pip("--no-index", "--find-links", w, "--no-deps", PINS.split()[0])
+            if ok:      # the large ones first: a bundled package (rank-bm25) needs numpy to be there
+                import importlib.util
+                fetched = [m for m in LARGE if importlib.util.find_spec(m) is None]
+                if fetched:
+                    ok = _pip(*fetched)[0]
+            ok = ok and _pip("--no-index", "--find-links", w, *names)[0]
+        if ok and not _ready():
+            how = "from the skill's own files" + (f"; downloaded {', '.join(fetched)}" if fetched else ", nothing downloaded")
+    if not how:
+        err = ""
+        for args in ([*(["--find-links", w] if WHEELS.is_dir() else []), *PINS.split()], ["edgartools", "openpyxl"]):
+            ok, err = _pip(*args)
+            if ok and not _ready():
+                how = "downloaded from PyPI"
+                break
+        if not how:
+            print("Setup failed: the packages could not be installed.\n  " + (err or _ready()).replace("\n", "\n  ")
+                  + "\nRun  python scripts/sec.py doctor  and show the user its output.")
+            return 1
+    say(f"Ready in {time.time() - t0:.0f} s ({how}).")
+    return 0
+
+
+if sys.argv[1:2] == ["setup"]:
+    sys.exit(setup())
 
 
 def doctor() -> int:
@@ -94,13 +165,19 @@ def doctor() -> int:
     src = HERE / "tools.py" if (HERE / "tools.py").exists() else HERE.parents[2] / "tools.py"
     ver = re.search(r'__version__ = "([^"]+)"', src.read_text(encoding="utf-8")) if src.exists() else None
     print(f"sec-edgar skill {ver.group(1) if ver else 'version unknown'}; Python {sys.version.split()[0]} on {sys.platform}")
-    for pkg, want in (("edgartools", "6.4.0"), ("pandas", None), ("lxml", None), ("openpyxl", None)):
+    for pkg, want in (("edgartools", "6.4.0"), ("pandas", None), ("numpy", None), ("pyarrow", None), ("lxml", None),
+                      ("openpyxl", None), ("pydantic", None)):
         try:
             v = md.version(pkg)
-            print(f"  {pkg} {v}" + (f"  (tested with {want}: run  pip install -q {PINS})" if want and v != want else ""))
+            print(f"  {pkg} {v}" + (f"  (tested with {want}: run  python scripts/sec.py setup)" if want and v != want else ""))
         except md.PackageNotFoundError:
             ok = False
-            print(f"  {pkg} MISSING: run  pip install -q {PINS}")
+            print(f"  {pkg} MISSING: run  python scripts/sec.py setup")
+    n = len(list(WHEELS.glob("*.whl"))) if WHEELS.is_dir() else 0
+    tag = f"cp{sys.version_info[0]}{sys.version_info[1]}"
+    mine = any(tag in f.name for f in WHEELS.glob("*.whl")) if n else False
+    print(f"  packages carried in the skill: {n or 'none'}"
+          + ("" if not n or mine else f"  (none built for this Python: rebuild with --pythons {sys.version_info[0]}.{sys.version_info[1]})"))
     ua = os.environ.get("SEC_EDGAR_USER_AGENT", "")
     if "@" in ua:
         print("  SEC contact line: set")   # never printed: this output gets pasted into chats and tickets
@@ -168,8 +245,19 @@ if sys.argv[1:2] == ["doctor"]:
 try:
     import tools
 except ModuleNotFoundError as e:
-    sys.exit(f"Missing package ({e.name}). Run: pip install -q {PINS}  (add --break-system-packages if pip refuses). "
-             "If that fails too, run: python scripts/sec.py doctor")
+    # Not set up yet in this conversation: do it now, so any command works as the first one.
+    print(f"(setting up: {e.name} is not installed yet)", file=sys.stderr)
+    if setup(quiet=True):
+        sys.exit(1)
+    import importlib
+    import site
+    importlib.invalidate_caches()
+    if site.ENABLE_USER_SITE and site.getusersitepackages() not in sys.path:      # pip fell back to the user's folder
+        sys.path.append(site.getusersitepackages())
+    try:
+        import tools
+    except ModuleNotFoundError as e2:
+        sys.exit(f"Missing package ({e2.name}) after setup. Run: python scripts/sec.py doctor")
 
 
 def _tickers(args: list[str]) -> list[str]:

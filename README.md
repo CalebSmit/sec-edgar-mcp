@@ -166,14 +166,15 @@ nothing stored, always current.
    **Organization settings > Capabilities** and makes sure **Code execution
    and file creation** is on. They then set network egress to **package
    managers and specific domains** and add `www.sec.gov`, `data.sec.gov` and `efts.sec.gov` (full-text search).
-   Package managers are needed so the sandbox can `pip install edgartools`.
+   The zip carries edgartools and its small dependencies; package managers are needed only where the
+   sandbox lacks pandas, numpy, pyarrow or lxml.
 3. **Add the Skill.**
    - **For everyone:** an Owner goes to **Organization settings > Plugins &
      skills**, clicks **Add > Upload a skill** and picks the zip.
    - **Just for you:** go to **Customize > Skills**, click **+ > Create skill**
      and choose **Upload a skill**.
 4. Ask something like "Compare CAT, DE and AGCO as guideline companies." Claude
-   runs the Skill, which installs edgartools and fetches from sec.gov.
+   runs the Skill, which installs edgartools from its own files (`sec.py setup`) and fetches from sec.gov.
 
 The Skill's commands (`scripts/sec.py`; SKILL.md tells Claude which to use for what):
 
@@ -194,7 +195,8 @@ For the Owner: [docs/ADMIN.md](docs/ADMIN.md) (the contact line, network access,
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 Tested in a clean `python:3.12-slim` container whose only way out is a TLS-intercepting proxy
-(`eval/sandbox_test.sh`): `pip install` about 2.5 minutes through the proxy, margins for four companies
+(`eval/sandbox_test.sh`): `pip install` from PyPI about 2.5 minutes through the proxy (setup from the zip's own
+files is 5 to 6 seconds where pandas, numpy, pyarrow and lxml are there already: `lab/bundle_test.sh`), margins for four companies
 130 seconds cold with MD&A (about 1 GB of memory at peak), most other commands under 30 seconds. A
 second question about the same filings is much faster: statements and text are kept on disk for the
 rest of the conversation.

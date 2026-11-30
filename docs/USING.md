@@ -69,7 +69,8 @@ chat instead. It goes only to sec.gov, is not stored after the chat, and must be
 
 ## When something goes wrong
 
-- **The first answer in a chat is slow** (up to two minutes): it is installing. Later answers are faster.
+- **The first answer in a chat takes a little longer**: it is setting up, from files the skill carries (seconds;
+  up to two minutes only if the sandbox has to download a large package). Later answers are faster.
 - **"The SEC is limiting requests"**: everyone in the firm shares the same connection to sec.gov. Wait a minute
   and ask again.
 - **Anything else**: ask Claude to "run the doctor" and send the output to whoever looks after the skill. It

@@ -14,17 +14,18 @@ anything in an SEC filing.
 ## Setup (once per conversation)
 
 ```bash
-pip install -q edgartools==6.4.0 openpyxl 2>/dev/null || pip install -q --break-system-packages edgartools==6.4.0 openpyxl \
-  || pip install -q edgartools openpyxl || pip install -q --break-system-packages edgartools openpyxl
+python scripts/sec.py setup
 ```
 
-(The pinned version needs Python 3.11 or later; on an older Python the last two install what that Python can run.)
+It installs the packages from files the skill carries, so it needs no download where the sandbox already has
+pandas, pyarrow and lxml, and it prints how long it took and where the packages came from. Do not run
+`pip install` yourself first: that is the slow way. (If you skip setup, the first command runs it for you.)
 
 If you know the user's work email (they gave it, or it is in what you know of them), run
 `python scripts/sec.py whoami their.name@firm.com` once: requests to the SEC then carry their own address for this
 conversation. Do not ask for it just for this: without it the firm's shared contact line is used, which is fine.
 
-The install takes from half a minute to two minutes; tell the user it is setting up. If it or any command fails
+Setup takes a few seconds, or up to two minutes where it has to download; tell the user it is setting up. If it or any command fails
 in a way you cannot explain, run `python scripts/sec.py doctor` and show the user its output: it says whether a
 package, the SEC contact line or a blocked domain is the cause, and who can fix it.
 
@@ -258,8 +259,8 @@ A figure that is not tagged (headcount, store count, backlog at some companies) 
   the "Lines used", currency and LTM notes on to the user.
 - Figures are millions of the reporting currency (USD unless marked). Statements are as reported, not
   normalized; add-backs are the analyst's call.
-- If `pip install` fails, a Claude.ai Owner must allow package managers (PyPI) under network egress; the commands
-  print "Missing package" until it succeeds.
+- If setup says it failed, run `doctor`: where a large package is missing from the sandbox, a Claude.ai Owner must
+  allow package managers (PyPI) under network egress so setup can fetch it.
 - If a command says it cannot reach sec.gov, tell the user a Claude.ai Owner must allow `www.sec.gov`,
   `data.sec.gov` and `efts.sec.gov` under network egress (and `query1.finance.yahoo.com` only if prices are not
   supplied); do not fall back to guessing. If it says the SEC is limiting requests, wait a minute and rerun.

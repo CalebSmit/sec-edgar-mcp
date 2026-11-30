@@ -2,6 +2,17 @@
 
 The version is printed in every answer's Source block and by `sec.py doctor`.
 
+## 1.3.0 (2026-11-29)
+
+- The zip carries edgartools and its small dependencies (42 files, 24 MB), and `sec.py setup` installs them with
+  no download. In a stand-in sandbox that already has pandas, numpy, pyarrow and lxml, the first answer's setup is
+  5 to 6 seconds with PyPI unreachable; `pip install` from PyPI took 31 seconds in the same container. Where the
+  sandbox's own pandas, pyarrow or lxml are older than edgartools asks for, they are kept (figures checked
+  identical on pandas 2.2.3, pyarrow 17, lxml 5.3). Where one is missing, only that one is downloaded.
+- Any command run before setup runs it first. `doctor` lists numpy, pyarrow and pydantic, and says whether the
+  zip carries packages built for the sandbox's Python.
+- `build_skill.py --pythons 3.12` builds a smaller zip for one Python; `--no-wheels` builds the 120 KB zip as before.
+
 ## 1.2.0 (2026-11-29)
 
 - `ask`: a question in plain words ("what is driving margins", "tariffs", "customer concentration") returns the
