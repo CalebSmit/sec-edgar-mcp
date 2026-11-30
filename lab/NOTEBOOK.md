@@ -105,3 +105,33 @@ code its own date range and drops any hit whose SIC is not the one asked for.
 Forty companies at five dates, 200 runs: 2012: 38 clean; 2015: 39; 2018: 40; 2020: 40; 2022: 40. Where
 companyfacts (limited to what was filed by the date) had a figure: revenue 348 of 382, operating income 242 of 260,
 net income 321 of 333. The differences are the year-earlier column (as first filed here, as later recast there).
+
+## E1 again, after the fixes (2026-11-28 13:40-14:40)
+
+The same 250 companies with the day's code. Crashes: 1 before, 0 after. Companies with a blank EBITDA: 22 before,
+9 after (the nine have no revenue, or are business development companies). Where companyfacts had a figure:
+
+| | Before | After |
+|---|---|---|
+| Revenue | 253 of 268 | 251 of 264 |
+| Operating income | 242 of 258 | 246 of 258 |
+| Net income | 226 of 281 | 226 of 277 |
+| Debt | 82 of 95 | 82 of 94 |
+
+The match rates barely move because most of what differs is the reference, not the tool: foreign filers
+(companyfacts holds a dollar translation), preferred dividends and noncontrolling interests, and LTM values
+companyfacts cannot build (Comfort Systems, QuinStreet). What moved is in the detail: the loss-making companies
+whose sign was wrong now match, and a company that recast mid-year (Hornbeck) is now compared year to date, which
+this check, built on twelve months, counts as a difference.
+
+## E8c: a third round, on the fixed build (13:45, finished 2026-11-29)
+
+The first two requests again, by an agent told to find what was still wrong. Of the earlier findings it confirmed
+as fixed: Watsco's leases out of debt and its CDs in cash, Boston Beer's debt none, all four brewers on net sales,
+Constellation's P/E flagged, every share count, the debt lines printed, the price source and valuation date on
+the workbook. Still wrong, and fixed after: Constellation's EBITDA holds a line that combines amortization with
+impairment (now said in a note; the line cannot be split), the restatement notice was only in the margins detail
+(now in multiples, the pack and the Flags sheet), Watsco's 2023 debt on the ratios sheet held operating leases
+through a "Total long-term obligations" line (304.5, now 27.6), the workbook showed "n/m" where the Markdown
+showed 0.0x for a company with no debt, the screen warned of a partial listing when a code simply had no filers,
+and a company with no ticker could not carry its old symbol as a label (now `BREW=892222`).
