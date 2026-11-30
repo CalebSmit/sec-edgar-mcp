@@ -155,3 +155,14 @@ use full-text search for it; the `financials` command has no balance sheet for t
 
 Eval 71 of 71. Offline tests 57. Sandbox 20 of 20 behind the proxy, the last as an ordinary user from a read-only
 skill folder. Fault test: seven failure modes, no traceback and no figure from a bad response.
+
+## E4: requests per command (2026-11-29, counted in the proxy, cold cache)
+
+search 6; profile 1; financials 12; margins for one company 4 (its filings were already read); quarters 23;
+notes 2; owners 62 (one per Form 4); margins for three companies cold 95, over 55 seconds; pack on the same three
+afterwards 11. At most two requests in any command went to a URL it had already fetched. A cold three-company
+margins run averages under two requests a second, so five analysts doing that in the same minute from one address
+stay under the SEC's ten a second.
+
+With one request in three answered 429, search, margins and full-text search all completed (waiting as asked and
+retrying); before the retry was added, the first 429 failed the command.
