@@ -344,8 +344,9 @@ def da_line(df, col) -> tuple[float | None, str]:
               and (re.search(r"(?i)^amortization( and impairment)? of (acquired |purchased |other |identifiable )?intangible", str(r.get("label", "")))
                    or re.fullmatch(r"(?i)\s*amortization( expense)?\s*", str(r.get("label", "")))
                    or re.search(r"Amortization\w*Intangible", str(r["concept"]).split("_")[-1]))
-              and not re.search(r"(?i)financing|debt|lease|right.of.use|non-cash|premium|discount|deferred|contract|compensation|securit|film|content",
-                                str(r.get("label", "")))))]
+              and not re.search(r"(?i)financing|debt|lease|right.of.use|non-cash|premium|discount|contract|compensation|securit|film|content"
+                                + ("" if re.search(r"(?i)intangible", str(r.get("label", ""))) else "|deferred"),
+                                str(r.get("label", "")))))]      # (J&J Snack Foods: "Amortization of intangibles and deferred costs")
     for _, r in df.iterrows():
         if any(str(r["concept"]).endswith("_" + n) for n in COMBINED_DA) and is_num(r.get(col)):
             parts = [(r[col], str(r.get("label")))] + own
@@ -562,6 +563,13 @@ def _cover_facts(xb) -> list:
     return [max(vals, key=lambda f: f["numeric_value"])] if vals else []      # every count is a registrant's: the parent's is the largest
 
 
+def bs_col(bs):
+    """The balance sheet's latest date column. Not the first: Twin Disc's 10-K lists the prior year first, and
+    its EV was built on a balance sheet a year old (debt 31.4 for 29.8), with nothing to show it."""
+    cols = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))]
+    return max(cols, key=lambda x: str(x)[:10])
+
+
 def cover_shares(xb) -> tuple[float | None, str]:
     vals = _cover_facts(xb)
     if not vals:
@@ -598,7 +606,7 @@ _ST_LOCK = threading.Lock()
 
 # The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
 # on one comp set) skips the download and parse. Bump the version when what is extracted changes.
-STATEMENTS_VERSION = 8      # 7: co-registrants' shares are not added to the parent's; 8: the co-registrants are named
+STATEMENTS_VERSION = 9      # 7: co-registrants' shares are not added to the parent's; 8: the co-registrants are named
 
 
 def _disk(key: str):
@@ -760,6 +768,23 @@ def _extract(f) -> dict:
             raise UserError(f"The {f.form} filed {f.filing_date} has no {' or '.join(missing)} in its XBRL, so it cannot be used "
                             "(an amendment or a short-form filing).")
         out = {k: _frame(v) for k, v in sts.items()}
+        # A balance sheet that comes back without the period's own column: Twin Disc's 10-K for June 2026 rendered
+        # with June 2025 only, and its EV sat on the year-old balance sheet (debt 31.4 for 29.8) with no sign of
+        # it. The filing does tag the period-end balances, so the column is rebuilt from them.
+        try:
+            pe = str(tools.period(f) or "")[:10]
+            have = [str(x)[:10] for x in out["bs"].columns if tools.PERIOD_COL.match(str(x))]
+            if pe and have and pe not in have:
+                vals = {}
+                for x in xb.facts.query().execute():
+                    if not x.get("is_dimensioned") and str(x.get("period_instant") or "")[:10] == pe and is_num(x.get("numeric_value")):
+                        vals.setdefault(str(x.get("concept", "")).replace(":", "_"), float(x["numeric_value"]))
+                col = out["bs"]["concept"].map(vals)
+                if col.notna().sum() >= 5:
+                    out["bs"].insert(list(out["bs"].columns).index(next(x for x in out["bs"].columns if tools.PERIOD_COL.match(str(x)))), pe, col)
+                    out["bs_rebuilt"] = pe
+        except Exception:
+            pass
         out["shares"], out["shares_date"] = cover_shares(xb)
         try:      # a combined filing: the parent and its subsidiary registrants in one document
             out["coregistrants"] = sorted({str(x.get("dimension_member_label") or "") for x in
@@ -986,7 +1011,13 @@ def snapshot(c, f, all_filings) -> dict:
         notes.append("no D&A line on the cash flow statement, so no EBITDA (it may be inside 'non-cash items': see notes X depreciation)")
     if is_num(lines.get("da")) and is_num(lines.get("revenue")) and lines["revenue"] > 0 and lines["da"] / lines["revenue"] < 0.006:
         notes.append(f"D&A is only {lines['da'] / lines['revenue']:.1%} of revenue: check the cash flow statement before using EBITDA")
-    bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
+    bcol = bs_col(bs)
+    if st.get("bs_rebuilt"):
+        notes.append(f"the balance sheet at {st['bs_rebuilt']} is taken from the filing's tagged balances (its statement table "
+                     "could be read only for the prior year): check debt and cash against the filing")
+    elif tools.period(f) and abs((datetime.fromisoformat(str(bcol)[:10]) - datetime.fromisoformat(str(tools.period(f))[:10])).days) > 45:
+        notes.append(f"the balance sheet is as of {str(bcol)[:10]}, not the period end {str(tools.period(f))[:10]}: debt, cash "
+                     "and EV are of that earlier date")
     if st.get("coregistrants"):
         # MGE Energy's filing is also its utility's: the noncontrolling interest of 160.4 in its EV is tagged for
         # the subsidiary only. Which lines are the parent's cannot be told from the statement alone.
@@ -1092,7 +1123,7 @@ def _balance_sheet_heavy(c, assets_x: float | None = 10.0, interest_share: float
             annual = [f for f in _forms(c, forms=("10-K", "20-F", "40-F"))][:1]
             if annual:
                 st = statements(annual[0])
-                icol, bcol = _col(st["inc"], "FY")[0], [x for x in st["bs"].columns if tools.PERIOD_COL.match(str(x))][0]
+                icol, bcol = _col(st["inc"], "FY")[0], bs_col(st["bs"])
                 L = income_lines(st["inc"], icol)
                 rev, assets, interest = L.get("revenue"), _std(st["bs"], bcol, "Assets"), L.get("interest")
                 if is_num(rev) and rev > 0 and is_num(assets):
@@ -1506,7 +1537,7 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
         pass
     try:
         bs = statements(f)["bs"]
-        bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
+        bcol = bs_col(bs)
         fr = [abs(r.get(bcol)) for _, r in bs.iterrows() if is_num(r.get(bcol)) and
               re.search(r"(?i)financ\w* receivable|receivables\W+financ|notes and accounts receivable.*financ|finance receivables", str(r.get("label", "")))]
         debt = s["bs"].get("debt")
@@ -1530,7 +1561,8 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
             if "2.01" in items and sd and fd > sd:
                 out.append(f"an acquisition or disposal closed after the share count date ({sd}): 8-K filed {fd}. If shares or debt "
                            "were issued for it, market cap and EV here are from before the deal while the price is from after it")
-            if "2.02" in items:
+            if "2.02" in items and (date.fromisoformat(fd) - date.fromisoformat(str(f.filing_date))).days >= 20:
+                # (a release filed the day after its own quarter's 10-Q is not news)
                 out.append(f"results for a later period were released on {fd} (8-K item 2.02), after the {f.form} used here: the LTM "
                            f"stops at {s['period_end']}; read the release with read --form 8-K --which {k.accession_no} --section EX-99.1")
                 break

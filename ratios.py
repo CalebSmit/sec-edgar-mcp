@@ -30,8 +30,9 @@ def _cols(df, kind):
 
 
 def _inst_cols(df):
-    return [c for c in df.columns if tools.PERIOD_COL.match(str(c)) and "(" not in str(c)] or \
+    cols = [c for c in df.columns if tools.PERIOD_COL.match(str(c)) and "(" not in str(c)] or \
            [c for c in df.columns if tools.PERIOD_COL.match(str(c))]
+    return sorted(cols, key=lambda c: str(c)[:10], reverse=True)      # newest first, whatever order the filing uses
 
 
 def _std(df, col, *stds, biggest=True):

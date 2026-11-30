@@ -581,7 +581,7 @@ def pct(v) -> str:
     return "" if not is_num(v) else f"{v * 100:.1f}%"
 
 
-PER_SHARE = re.compile(r"PerShare|EarningsPerShare", re.I)
+PER_SHARE = re.compile(r"Per\w*Share|EarningsPerShare", re.I)      # ...PerBasicShare too: Oshkosh's EPS printed as 0.0
 SHARE_COUNT = re.compile(r"Shares|WeightedAverageNumber", re.I)
 
 
@@ -661,14 +661,15 @@ def search_company(query: str) -> str:
         qw = {w for w in re.findall(r"[a-z]{3,}", q.lower()) if w not in ("inc", "corp", "group", "company", "the", "holdings")}
         nw = set(re.findall(r"[a-z]{3,}", cands[0].name.lower()))
         full = [k for k, n in names if qw and qw <= set(re.findall(r"[a-z]{3,}", n.lower()))]
-        if qw and len(qw & nw) * 2 < len(qw) and full:
+        if qw and not qw <= nw and full:      # ("select medical" had returned Outset Medical, "allied motion" Garrett Motion)
             # "Shyft Group" returned Sony from the ticker list; EDGAR's name lookup has SHYFT GROUP, INC. itself
             cands = [company(str(full[0]))]
             ciks = []
-        elif qw and len(qw & nw) * 2 < len(qw):      # "national storage affiliates" -> National Presto shares one word
+        elif qw and not qw <= nw:      # the best match lacks a word that was asked for
             # "REV Group" returned REA Group and "Shyft Group" Sony: a company taken over drops off the list
-            warn = ("**The best match shares no word with your query, so the company you mean may have been taken over or "
-                      "delisted.** Try fulltext for its name to see who reported the deal.\n\n")
+            warn = ("**No filer's name has every word of your query: the company below is only the closest name, and may not "
+                    "be the one you mean.** If the company was renamed, taken over or delisted, run fulltext with its old name "
+                    "in quotes to see who files under it now.\n\n")
         if len(ciks) > 1:
             rows = []
             for t, n, k in zip(list(res.tickers)[:8], list(res.results["company"])[:8] if "company" in res.results else [""] * 8, ciks):
@@ -875,6 +876,9 @@ def get_financial_statements(ticker: str, years: int = 3, as_of: str | None = No
     for name, getter in (("Income statement", "income_statement"), ("Balance sheet", "balance_sheet"),
                          ("Cash flow statement", "cash_flow_statement")):
         try:
+            if any(d.financials is None for d in docs):
+                raise UserError("the annual report has no tagged financial statements (a new registrant's first report, "
+                                "or a filer exempt from tagging): read it with read --form 10-K --section 8")
             sts = [getattr(d.financials, getter)() for d in docs]
             sts = [x for x in sts if x is not None]
             table = _as_reported(sts, years, cur) if sts else "_Not available._"
