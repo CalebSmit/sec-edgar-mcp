@@ -604,6 +604,14 @@ class SimulatedAnalystFindings(unittest.TestCase):
         finally:
             tools._ALIAS.clear()
 
+    def test_cash_parts_beside_their_subtotal(self):
+        import analysis
+        D = "2026-09-30"
+        ubcp = frame([D], [("us-gaap_CashAndDueFromBanks", "Cash and due from banks", "CashAndMarketableSecurities", [8.5]),
+                           ("us-gaap_InterestBearingDepositsInBanks", "Interest-bearing demand deposits", "CashAndMarketableSecurities", [61.7]),
+                           ("us-gaap_CashCashEquivalentsAndFederalFundsSold", "Cash and cash equivalents", "CashAndMarketableSecurities", [70.2])])
+        self.assertEqual(analysis.balance_lines(ubcp, D)["cash"], 70.2)      # United Bancorp: was 140.5
+
     def test_a_cash_total_already_holds_the_investments(self):
         import analysis
         D = "2026-09-30"

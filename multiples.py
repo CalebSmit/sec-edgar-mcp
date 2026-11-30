@@ -13,6 +13,7 @@ and the output says so.
 """
 from __future__ import annotations
 
+import re
 import statistics
 from datetime import date
 
@@ -97,7 +98,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
                "shares_date": str(s.get("shares_date") or "")[:10],
                "debt_lines": "; ".join(B["lines"]["Debt"]) or "none found", "cash_lines": "; ".join(B["lines"]["Cash"]),
                "nci_pref_lines": "; ".join(B["lines"]["Noncontrolling interest"] + B["lines"]["Preferred"])}
-        used.append(f"- {t}: debt {money(B['debt'])} = {rec['debt_lines']}; cash {money(B['cash'])} = {rec['cash_lines'] or 'none found'}"
+        used.append(f"- {t} ({c.name}): debt {money(B['debt'])} = {rec['debt_lines']}; cash {money(B['cash'])} = {rec['cash_lines'] or 'none found'}"
                     + (f"; preferred + NCI {money(rec['pref_nci'])} = {rec['nci_pref_lines']}" if rec["pref_nci"] else "")
                     + f"; {s['shares'] / 1e6:,.1f}M shares at {rec['shares_date'] or 'the cover date'}; price {psrc}")
         for m, num, den in METRICS:
@@ -113,10 +114,18 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
             elif x is not None:
                 vals[m].append(x)
         pre, ebit_, intr = L.get("pretax"), L.get("ebit"), L.get("interest_eff") or L.get("interest") or 0
-        if is_num(pre) and is_num(ebit_) and pre > 0 and abs(pre - (ebit_ - intr)) > 0.25 * pre:
+        if is_num(pre) and is_num(ebit_) and pre > 0 and abs(pre - (ebit_ - intr)) > 0.20 * pre:
             # Blue Bird's P/E of 6.4x rested on a $160.5M non-taxable remeasurement gain
             notes.append(f"{t}: non-operating items are {money(pre - (ebit_ - intr))} ($M) of pretax income {money(pre)}: "
                          "P/E rests on them (a gain, a remeasurement, investment income); check footnotes before using it")
+        ebitda_ = L.get("ebitda")
+        for _cpt, (lab_, v_) in (s.get("between") or {}).items():
+            # Otter Tail's "Legal Settlement Expenses" of 103.5 took its LTM EBITDA from 422 to 319 with no word
+            if is_num(v_) and is_num(ebitda_) and ebitda_ and abs(v_) > 0.05 * abs(ebitda_) and re.search(
+                    r"(?i)settlement|litigation|impairment|restructur|gain on (the )?(sale|dispos)|loss on (the )?(sale|dispos)|"
+                    r"merger|acquisition[- ]related|transaction (and|costs)|integration|separation|goodwill", lab_):
+                notes.append(f"{t}: EBITDA of {money(ebitda_)} is after \"{lab_}\" of {money(abs(v_))} "
+                             f"({'a charge' if v_ > 0 else 'income or a gain'}): a line an analyst may normalize; it is not adjusted here")
         eq, ni_ = L.get("equity_income"), L.get("net_income")
         if is_num(eq) and is_num(ni_) and ni_ and abs(eq) > 0.25 * abs(ni_):
             # Constellation's P/E of 15x in 2019 held Canopy's swings (a loss of 931 in one quarter)
@@ -133,7 +142,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
             notes.append(f"{t}: no debt line found on the balance sheet; EV counts none.")
         if kind:
             notes.append(f"{t}: {analysis.an(kind)}, so EV multiples are not meaningful; P/E and P/B shown.")
-        notes += [f"{t}: {n}" for n in s["notes"]]
+        notes += [f"{t}: {n}" for n in s["notes"] if not (kind and re.match(r"D&A|no D&A|no operating income|EBIT", n))]
         notes += [f"{t}: {n}" for n in analysis.context_flags(c, s, as_of)]
         rec["flags"] = " | ".join(n.split(": ", 1)[1] for n in notes if n.startswith(f"{t}: "))
         rows.append(row)

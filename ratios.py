@@ -91,7 +91,8 @@ BANK_BLANK = ("EBITDA ($M)", "EBITDA margin", "Debt / EBITDA", "Net debt / EBITD
               "Gross margin", "DSO (days)", "DIO (days)", "DPO (days)", "Current ratio", "Free cash flow ($M)", "FCF margin",
               # a bank's "revenue" tag is its fee income (Ames National: 10.1 against 87.1 of interest income), so
               # every ratio on it printed nonsense: EBIT margin 341%, net margin 252%
-              "Revenue ($M)", "EBIT margin", "Net margin", "CapEx / revenue", "CapEx / D&A", "SBC / revenue", "Debt / equity")
+              "Revenue ($M)", "EBIT margin", "Net margin", "CapEx / revenue", "CapEx / D&A", "SBC / revenue", "Debt / equity",
+              "Debt ($M)", "Cash ($M)")      # a bank's borrowings and cash are its stock in trade, and tagged unevenly
 
 
 def compute(L: dict, B: dict, days: float = 365.0) -> dict:

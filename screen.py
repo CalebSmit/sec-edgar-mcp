@@ -192,7 +192,8 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
         if min_revenue_m is not None and v < min_revenue_m * 1e6 or max_revenue_m is not None and v > max_revenue_m * 1e6:
             continue
         o = opi.get(cik, {}).get("val")
-        rows.append((v or ta or -1, [t or "(none)", co["name"], co["sic"], co["state"], money(v) if v is not None else "",
+        by_assets = min_assets_m is not None or max_assets_m is not None      # sized by assets: sorted by them too
+        rows.append(((ta or -1) if by_assets else (v or ta or -1), [t or "(none)", co["name"], co["sic"], co["state"], money(v) if v is not None else "",
                                      tools.pct(o / v) if v and o is not None else "", money(ta) if ta is not None else "",
                                      (r or {}).get("end", ""), _filing_link(cik, (r or {}).get("accn"))]))
     rows.sort(key=lambda x: -x[0])

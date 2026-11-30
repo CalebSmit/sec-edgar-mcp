@@ -493,6 +493,13 @@ def balance_lines(df, col) -> dict:
     cash, cl = total(("CashAndMarketableSecurities",))
     if cash is None:
         cash, cl = total(("CashAndCashEquivalents",))
+    if len(cl) > 1:
+        # United Bancorp lists "Cash and due from banks", "Interest-bearing demand deposits" and then "Cash and
+        # cash equivalents", their sum: adding the three gave 140.5 where the filing says 70.2
+        whole = [r for r in rows_ if is_num(r.get(col)) and r.get("standard_concept") == "CashAndMarketableSecurities"
+                 and re.fullmatch(r"(?i)\s*(total )?cash and cash equivalents\s*", str(r.get("label", "")))]
+        if whole:
+            cash, cl = whole[0][col], [str(whole[0].get("label"))]
     # Short-term investments and current marketable securities are cash for EV: Watsco's $200M of certificates
     # of deposit and Apple's current marketable securities were left out. Not when the cash line is already a
     # total that includes them (Microsoft's "Total cash, cash equivalents, and short-term investments").
@@ -591,7 +598,7 @@ _ST_LOCK = threading.Lock()
 
 # The tables also go to disk, so the next command in the same conversation (margins, then ev, then ratios
 # on one comp set) skips the download and parse. Bump the version when what is extracted changes.
-STATEMENTS_VERSION = 7      # 7: co-registrants' shares are no longer added to the parent's
+STATEMENTS_VERSION = 8      # 7: co-registrants' shares are not added to the parent's; 8: the co-registrants are named
 
 
 def _disk(key: str):
@@ -754,6 +761,12 @@ def _extract(f) -> dict:
                             "(an amendment or a short-form filing).")
         out = {k: _frame(v) for k, v in sts.items()}
         out["shares"], out["shares_date"] = cover_shares(xb)
+        try:      # a combined filing: the parent and its subsidiary registrants in one document
+            out["coregistrants"] = sorted({str(x.get("dimension_member_label") or "") for x in
+                                           xb.facts.query().by_concept("EntityCommonStockSharesOutstanding").execute()
+                                           if x.get("dim_dei_LegalEntityAxis")} - {""})
+        except Exception:
+            out["coregistrants"] = []
         out["classes"] = share_classes(xb)
         out["currency"] = tools.currency_of(xb)
         out["bs_shares"] = _std_any(out["bs"], ("SharesOutstanding",)) if out["bs"] is not None else None
@@ -974,6 +987,11 @@ def snapshot(c, f, all_filings) -> dict:
     if is_num(lines.get("da")) and is_num(lines.get("revenue")) and lines["revenue"] > 0 and lines["da"] / lines["revenue"] < 0.006:
         notes.append(f"D&A is only {lines['da'] / lines['revenue']:.1%} of revenue: check the cash flow statement before using EBITDA")
     bcol = [x for x in bs.columns if tools.PERIOD_COL.match(str(x))][0]
+    if st.get("coregistrants"):
+        # MGE Energy's filing is also its utility's: the noncontrolling interest of 160.4 in its EV is tagged for
+        # the subsidiary only. Which lines are the parent's cannot be told from the statement alone.
+        notes.append("a combined filing with subsidiary registrants (" + ", ".join(st["coregistrants"][:3]) + "): shares are the "
+                     "parent's; check that the noncontrolling interest, debt and cash lines used are the parent's too")
     shares, shares_date = st["shares"], st["shares_date"]
     # Cover-page counts are sometimes tagged at the wrong scale (XBRL US rule DQC_0095 exists for it):
     # if the balance sheet's own count disagrees by more than 2x, flag it and use the balance sheet's.
