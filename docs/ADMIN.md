@@ -8,9 +8,17 @@ For the Claude.ai Owner and whoever maintains the skill. About fifteen minutes.
 python build_skill.py --user-agent "Firm Name research-contact@firm.com"
 ```
 
-The SEC requires every automated request to name who is asking. For a skill used by many people, use a shared
-mailbox the firm monitors, not one person's address: the SEC writes to it if the traffic troubles them, and it
-is the same for every user. The contact line goes only into `dist/sec-edgar.zip`, never into the repository.
+The SEC requires every automated request to name who is asking, in the form "Company Name contact@company.com".
+One line for the organization is what it asks for, so build the zip with a shared mailbox the firm monitors, not
+one person's address: the SEC writes to it if the traffic troubles them. The line goes only into
+`dist/sec-edgar.zip`, never into the repository.
+
+A person can use their own address for a chat: when someone tells Claude their work email, Claude runs
+`sec.py whoami name@firm.com`, and that chat's requests carry it (with the firm's name from the shared line).
+Only addresses at the shared line's domain are accepted; nothing is kept after the chat. There is no list of
+staff to maintain, and none is needed: a shared list in Box or a spreadsheet could not be read from the sandbox
+without opening more network access, and the sandbox is not told who the user is. The SEC limits requests by
+network address, not by email, so individual addresses do not raise the limit.
 
 ## 2. Allow the network access it needs
 

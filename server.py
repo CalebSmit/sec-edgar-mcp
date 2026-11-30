@@ -205,6 +205,17 @@ async def search_edgar(query: str, tickers: list[str] | None = None, forms: list
 
 
 @mcp.tool(annotations=READ)
+async def ask_filings(question: str, tickers: list[str], years: int = 1, forms: list[str] | None = None, limit: int = 8,
+                      as_of: str | None = None) -> str:
+    """Ask a question of one or more companies' filings in plain words ("what is driving margins", "tariffs",
+    "customer concentration") and get the passages that answer it, quoted, each with its filing. Reads the newest
+    annual report, the 10-Q after it and the latest earnings release; years=5 gives the same topic in each of the
+    last five annual reports, to see how what the company says has changed. Answer from the passages and cite them."""
+    import ask
+    return await _run(ask.ask_many, tickers, question, years, forms, limit, as_of)
+
+
+@mcp.tool(annotations=READ)
 async def find_comparable_companies(sic: str | None = None, like: str | None = None, min_revenue_m: float | None = None,
                                     max_revenue_m: float | None = None, year: int | None = None, limit: int = 40,
                                     min_assets_m: float | None = None, max_assets_m: float | None = None,

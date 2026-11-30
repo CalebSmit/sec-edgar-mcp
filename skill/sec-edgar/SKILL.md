@@ -20,6 +20,10 @@ pip install -q edgartools==6.4.0 openpyxl 2>/dev/null || pip install -q --break-
 
 (The pinned version needs Python 3.11 or later; on an older Python the last two install what that Python can run.)
 
+If you know the user's work email (they gave it, or it is in what you know of them), run
+`python scripts/sec.py whoami their.name@firm.com` once: requests to the SEC then carry their own address for this
+conversation. Do not ask for it just for this: without it the firm's shared contact line is used, which is fine.
+
 The install takes from half a minute to two minutes; tell the user it is setting up. If it or any command fails
 in a way you cannot explain, run `python scripts/sec.py doctor` and show the user its output: it says whether a
 package, the SEC contact line or a blocked domain is the cause, and who can fix it.
@@ -51,6 +55,27 @@ that the prices are unofficial and for which date, and ask for closes from the f
 code), read `profile` on each candidate, and say so when every comparable is many times the subject's size: the
 size adjustment is the analyst's. For banks, insurers and REITs screen by total assets and state:
 `screen --sic 6022,6021,6035,6036 --state IA,MN,WI,IL --min-assets 500 --max-assets 2500`.
+
+## Any question about what a company says: `ask`
+
+```bash
+python scripts/sec.py ask "what is driving margins in the access segment" OSK
+python scripts/sec.py ask "dealer inventory" CAT DE AGCO              # the same question of each company
+python scripts/sec.py ask "tariffs" OSK --years 5                     # the topic in each of the last five years
+python scripts/sec.py ask "guidance for next year" OSK --forms 8-K --years 4   # the last four 8-Ks only
+```
+
+`ask` reads the newest annual report, the 10-Q after it and the latest earnings release, and returns the passages
+that match the question best, quoted, each with its filing and link. Start here whenever the user asks what a
+company said, why something happened, what the risks are, how it describes a customer, a product, a market, a
+deal: you do not need to know which item or note holds it. Then answer in your own words from the passages and
+cite the filing beside each point; quote where the wording matters. With `--years` it shows how often the topic
+comes up each year and what was said, which is how to answer "how has their story on X changed".
+
+It matches the words of the question, not their meaning: use the company's own terms (try "backlog" and
+"remaining performance obligations"), put a phrase that must appear in double quotes, and if the passages miss,
+ask again another way before telling the user it is not there. For a number, use the commands below instead:
+`ask` finds what was said, they compute what happened. `--as-of DATE` keeps to filings public by a date.
 
 ## The comp-set questions
 
@@ -86,7 +111,7 @@ prices must be as of that date too. Without it, everything is the latest filing.
 
 | Respect `--as-of` | Pick the filing yourself with `--which <date or accession>` | Always latest: say so |
 |---|---|---|
-| `margins`, `ev`, `ratios`, `multiples`, `pack`, `quarters`, `history`, `financials`, `filings --before` | `notes`, `footnotes`, `facts`, `read`, `changes`, `section` | `peers`, `screen`, `profile`, `owners`, `segments` |
+| `margins`, `ev`, `ratios`, `multiples`, `pack`, `quarters`, `history`, `financials`, `ask`, `filings --before` | `notes`, `footnotes`, `facts`, `read`, `changes`, `section` | `peers`, `screen`, `profile`, `owners`, `segments` |
 
 A date in `--which` finds the nearest period (a 10-Q too, when the form is left at 10-K). After a fiscal calendar change the output says no LTM can be built and uses the latest fiscal year:
 say so, and that it may be stale against the valuation date.
@@ -127,6 +152,7 @@ for the price per ordinary share in the reporting currency, not the US ADR quote
 | What filings exist, and what each 8-K is about | `python scripts/sec.py filings OSK --form 8-K --limit 20` |
 | Read any filing, latest or past, and its exhibits | `python scripts/sec.py read OSK --form 10-K --which 2024 --section 7` |
 | The earnings press release (and its non-GAAP reconciliation) | `python scripts/sec.py read CAT --form 8-K --which 2026-10-29 --section EX-99.1` (dates from `filings`, item 2.02; some filers number it EX-99, which is found too) |
+| What does the company say about X? Why did Y happen? | `python scripts/sec.py ask "X" OSK` (above) |
 | Where does a filing mention X? (any form, any year) | `python scripts/sec.py footnotes OSK "chief executive" --form "DEF 14A"` (`--which 2024` for a past one) |
 | Which companies or filings mention X at all? | `python scripts/sec.py fulltext "tariff refund" --tickers AGCO,CAT,DE --forms 10-Q --start 2026-01-01` |
 | What is new in the risk factors or MD&A this year? | `python scripts/sec.py changes OSK 1A` (`7` for MD&A; `--form 10-Q` compares the same quarter a year ago) |

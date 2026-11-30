@@ -2,6 +2,14 @@
 
 The version is printed in every answer's Source block and by `sec.py doctor`.
 
+## 1.2.0 (2026-11-29)
+
+- `ask`: a question in plain words ("what is driving margins", "tariffs", "customer concentration") returns the
+  passages of the newest 10-K, 10-Q and earnings release that answer it, quoted, each with its filing. `--years 5`
+  shows the topic in each of the last five annual reports; several tickers ask each company the same question.
+- `whoami you@firm.com`: a person's own work address goes to the SEC for the conversation, in place of the firm's
+  shared line. It must be at the firm's domain, is kept only in the sandbox's temp folder, and is never printed.
+
 ## 1.1.0 (2026-11-28)
 
 Found by a lab day: 250 companies drawn at random (run before and after), forty companies at five past valuation

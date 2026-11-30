@@ -11,6 +11,14 @@ a figure can be traced.
 
 ## How to ask
 
+For anything a company has said in a filing, just ask: "What is Oshkosh saying about tariffs?", "Why did Deere's
+margins fall?", "How has Caterpillar's view of dealer inventory changed over five years?", "What are the main
+customers and risks?". Claude pulls the passages that answer it from the latest annual report, quarterly report
+and earnings release, answers in its own words, and shows which filing each point came from. Unlike a web search,
+the text is the company's own filing as it stands on sec.gov today, not an article about it.
+
+For numbers and comp sets:
+
 Say it the way you would to a colleague. These all work:
 
 - "Comps for a regional HVAC distributor, about $300M revenue. Multiples and what happened to margins."
@@ -52,6 +60,12 @@ The tool reports filed figures. Judgment stays with you.
 - Private companies, and foreign companies that do not file with the SEC.
 - Filings before about 2010 as numbers (there is no tagged data that old). It can still read them as text.
 - Adjusted EBITDA as a company defines it, except by quoting the company's own earnings release.
+
+## Your email and the SEC
+
+The SEC asks every automated reader to say who it is. The skill carries one shared contact line for the firm, and
+that is all it needs. If you tell Claude your work email ("my email is ..."), your own address is used for that
+chat instead. It goes only to sec.gov, is not stored after the chat, and must be at the firm's domain.
 
 ## When something goes wrong
 

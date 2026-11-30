@@ -132,8 +132,8 @@ Example prompts in Claude.ai:
   LTM), one-time items management names with amounts, share classes that are
   not one-for-one.
 - **Checked five ways** (`eval/`, `lab/`, and `lab/NOTEBOOK.md` for what each found):
-  1. *An evaluation set*: `eval/questions.py`, 71 analyst questions across industries whose filings differ;
-     `python eval/run.py` writes `eval/report.md` (71 of 71 pass).
+  1. *An evaluation set*: `eval/questions.py`, 74 analyst questions across industries whose filings differ;
+     `python eval/run.py` writes `eval/report.md` (74 of 74 pass).
   2. *A second source*: `eval/crosscheck.py` rebuilds LTM revenue, operating income, D&A, net income and debt from
      the SEC's company facts. On 250 companies drawn at random by size (`lab/random_sample.py`), where company
      facts has a figure: revenue 251 of 264, operating income 246 of 258, net income 226 of 277, debt 82 of 94. The differences left were read one by one: foreign filers (company facts holds
@@ -186,7 +186,8 @@ The Skill's commands (`scripts/sec.py`; SKILL.md tells Claude which to use for w
 | `ratios` leverage, returns, working capital | `notes` notes to the statements | `fulltext` across all of EDGAR |
 | `multiples` the GPC table, live in Excel | `facts`, `history` any tagged figure | `changes` what is new this year |
 | `pack` all of it in one workbook | `owners` insiders and 5% holders | `section` any item by number |
-|  |  | `doctor` what is wrong when nothing works |
+| `ask` the same question of each company | `ask` any question, answered with quoted passages | `ask --years 5` a topic over time |
+|  | `whoami` your own address to the SEC | `doctor` what is wrong when nothing works |
 
 For the people who will use it: [docs/USING.md](docs/USING.md) (how to ask, what to check, what it cannot do).
 For the Owner: [docs/ADMIN.md](docs/ADMIN.md) (the contact line, network access, what to expect with many users).

@@ -17,6 +17,8 @@
     python sec.py owners OSK [--days 365]
     python sec.py quarters OSK [--n 8]
     python sec.py changes OSK 1A [--form 10-K] [--which 2025]
+    python sec.py ask "what is driving margins" OSK [CAT DE] [--years 5] [--forms 8-K] [--as-of 2025-12-31]
+    python sec.py whoami you@yourfirm.com     # your own address to the SEC for this conversation (else the firm's)
     python sec.py doctor            # what is wrong when nothing works: packages, contact line, proxy, each domain
 
 Prints Markdown. The SEC contact line comes from SEC_EDGAR_USER_AGENT, or
@@ -31,10 +33,49 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(1, str(HERE.parents[2]))   # in the repository, tools.py and analysis.py sit at the root
-if not os.environ.get("SEC_EDGAR_USER_AGENT") and (HERE / "user_agent.txt").exists():
-    os.environ["SEC_EDGAR_USER_AGENT"] = (HERE / "user_agent.txt").read_text(encoding="utf-8").strip()
 # The sandbox is fresh each conversation: keep edgartools' cache in a writable temp folder.
 os.environ.setdefault("EDGAR_LOCAL_DATA_DIR", str(Path(os.environ.get("TMPDIR", "/tmp")) / "edgar"))
+# Who is asking, for the SEC. The zip carries the firm's contact line (user_agent.txt). A person may put their own
+# work address in its place for the conversation (`sec.py whoami jane.doe@firm.com`): it is kept in the temp
+# folder, never in the skill, and must be at the firm's own domain.
+FIRM_LINE = (HERE / "user_agent.txt").read_text(encoding="utf-8").strip() if (HERE / "user_agent.txt").exists() else ""
+OWN_LINE = Path(os.environ["EDGAR_LOCAL_DATA_DIR"]) / "contact.txt"
+if not os.environ.get("SEC_EDGAR_USER_AGENT"):
+    own = OWN_LINE.read_text(encoding="utf-8").strip() if OWN_LINE.exists() else ""
+    if own or FIRM_LINE:
+        os.environ["SEC_EDGAR_USER_AGENT"] = own or FIRM_LINE
+
+
+def whoami(args: list[str]) -> int:
+    """Set or show whose contact line goes to the SEC. Never prints an address: this output lands in chats."""
+    import re
+    email = next((a for a in args if "@" in a), "")
+    name = " ".join(a for a in args if "@" not in a and not a.startswith("-")).strip()
+    if not email:
+        using = "your own address, set in this conversation" if OWN_LINE.exists() else (
+            "the firm's shared contact line built into the skill" if FIRM_LINE else "none: the skill zip has no contact line")
+        print(f"Requests to the SEC are identified by {using}. To use your own work address: "
+              "python scripts/sec.py whoami you@yourfirm.com")
+        return 0
+    if not re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", email):
+        print("That is not an email address. Example: python scripts/sec.py whoami jane.doe@yourfirm.com")
+        return 2
+    firm = re.search(r"@([\w.-]+)", FIRM_LINE)
+    if firm and email.split("@")[1].lower() != firm.group(1).lower():
+        print("Use your work address at the firm's own domain: the SEC is told which organization is asking, and a "
+              "personal address would misstate it. Nothing was changed; the firm's shared contact line is in use.")
+        return 2
+    org = re.sub(r"\s*[\w.+-]+@\S+\s*$", "", FIRM_LINE).strip()
+    line = " ".join(x for x in (org, name, email) if x)
+    OWN_LINE.parent.mkdir(parents=True, exist_ok=True)
+    OWN_LINE.write_text(line, encoding="utf-8")
+    print("Done: for the rest of this conversation, requests to the SEC carry your own address"
+          + (f" ({org})" if org else "") + ". Nothing is stored after the conversation ends.")
+    return 0
+
+
+if sys.argv[1:2] == ["whoami"]:
+    sys.exit(whoami(sys.argv[2:]))
 
 PINS = "edgartools==6.4.0 openpyxl"   # the versions tested; on Python 3.10 or older: pip install -q edgartools openpyxl
 
@@ -215,6 +256,7 @@ def main() -> int:
     p = sub.add_parser("notes"); p.add_argument("ticker"); p.add_argument("note", nargs="?"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--offset", type=int, default=0)
     p = sub.add_parser("facts"); p.add_argument("ticker"); p.add_argument("keyword"); p.add_argument("--form"); p.add_argument("--which"); p.add_argument("--limit", type=int, default=40)
     p = sub.add_parser("history"); p.add_argument("ticker"); p.add_argument("concept"); p.add_argument("--quarterly", action="store_true"); p.add_argument("--limit", type=int, default=12); p.add_argument("--as-of")
+    p = sub.add_parser("ask"); p.add_argument("question"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=1); p.add_argument("--forms", default=""); p.add_argument("--limit", type=int, default=8); p.add_argument("--as-of")
     p = sub.add_parser("fulltext"); p.add_argument("query"); p.add_argument("--tickers", default=""); p.add_argument("--forms", default=""); p.add_argument("--start"); p.add_argument("--end"); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("screen"); p.add_argument("--sic"); p.add_argument("--like"); p.add_argument("--min-revenue", type=float); p.add_argument("--max-revenue", type=float); p.add_argument("--year", type=int); p.add_argument("--limit", type=int, default=40); p.add_argument("--min-assets", type=float); p.add_argument("--max-assets", type=float); p.add_argument("--state", default="")
     p = sub.add_parser("ratios"); p.add_argument("tickers", nargs="+"); p.add_argument("--years", type=int, default=3); p.add_argument("--xlsx"); p.add_argument("--as-of")
@@ -269,6 +311,8 @@ def main() -> int:
             "notes": lambda: __import__("research").get_notes(a.ticker, a.note, a.form, a.which, a.offset),
             "facts": lambda: __import__("research").find_facts(a.ticker, a.keyword, a.form, a.which, a.limit),
             "history": lambda: __import__("research").fact_history(a.ticker, a.concept, "quarterly" if a.quarterly else "annual", a.limit, a.as_of),
+            "ask": lambda: __import__("ask").ask_many(a.tickers, a.question, a.years, [x for x in a.forms.split(",") if x] or None,
+                                                      a.limit, a.as_of),
             "fulltext": lambda: __import__("research").search_edgar(a.query, [t for t in a.tickers.split(",") if t] or None,
                                                                     [x for x in a.forms.split(",") if x] or None, a.start, a.end, a.limit),
             "peers": lambda: tools.compare_gpc_peers(a.tickers),

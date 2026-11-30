@@ -819,6 +819,53 @@ class PackFlags(unittest.TestCase):
         self.assertEqual(got, ["OSK: D&A is only 0.6% of revenue: check it.", "CAT: a note; with a semicolon."])
 
 
+class AskTests(unittest.TestCase):
+    """A question in plain words finds the passage that answers it, with its filing."""
+
+    class F:
+        def __init__(self, form, filed, acc):
+            self.form, self.filing_date, self.accession_no, self.homepage_url, self.report_date = form, filed, acc, "https://x/" + acc, filed
+
+    def run_ask(self, question, **kw):
+        import ask
+
+        class C:
+            name, cik, tickers = "TEST CO", 1, ["TST"]
+        texts = {"K": ("Item 1. Business\n\nWe make widgets for the construction market and sell them through dealers across North America, "
+                       "where we hold a leading share in several product lines and have done so for many years now.\n\n"
+                       "Tariffs on imported steel raised our costs by $40 million in the year, which we offset in part through "
+                       "price increases to dealers, and we expect further tariff costs next year unless the measures are withdrawn.\n\n"
+                       "Our employees are our greatest asset and we invest in their development through training programmes and "
+                       "a range of benefits that we believe are competitive within the industries in which we operate today."),
+                 "Q": ("Dealer inventories fell during the quarter as dealers held back orders in the face of high interest rates, "
+                       "and we lowered production in response while keeping prices broadly unchanged across our product lines.")}
+        old = ask.company, ask._filings, ask.tools.full_text, ask.tools.period, ask.source
+        ask.company = lambda t: C()
+        ask._filings = lambda c, years, forms, as_of: [self.F("10-K", "2026-02-17", "K"), self.F("10-Q", "2026-10-29", "Q")]
+        ask.tools.full_text = lambda f: texts[f.accession_no]
+        ask.tools.period = lambda f: f.filing_date
+        ask.source = lambda c, note="": ""
+        try:
+            return ask.ask("TST", question, **kw)
+        finally:
+            ask.company, ask._filings, ask.tools.full_text, ask.tools.period, ask.source = old
+
+    def test_finds_the_passage_and_names_the_filing(self):
+        out = self.run_ask("what did tariffs cost them")
+        first = out.split("### 1.")[1].split("### 2.")[0]
+        self.assertIn("10-K filed 2026-02-17", first)
+        self.assertIn("$40 million", first)
+        out = self.run_ask("are dealer inventories falling?")
+        self.assertIn("10-Q filed 2026-10-29", out.split("### 1.")[1].split("_Passage")[0])
+
+    def test_a_quoted_phrase_must_appear_and_a_miss_says_so(self):
+        out = self.run_ask('"price increases"')
+        self.assertIn("price increases to dealers", out)
+        self.assertNotIn("greatest asset", out)
+        with self.assertRaises(tools.UserError):
+            self.run_ask("cryptocurrency mining")
+
+
 class FormerFilerTests(unittest.TestCase):
     """A comp set at a past valuation date holds companies with no ticker now: a CIK gets a readable label."""
 
