@@ -143,10 +143,8 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
     for s in codes:
         try:
             found = annual_filers(s)
-        except Exception:
-            found = []
-        if not found:      # the old listing only if full-text search is unavailable, and the output says so
-            found, partial = companies_by_sic(s), True
+        except Exception:      # the old listing only if full-text search fails, and the output says so
+            found, partial = companies_by_sic(s), True      # (a code with no filers is an answer, not a failure)
         for co in found:
             pool.setdefault(co["cik"], co)
     if not pool:
@@ -211,7 +209,9 @@ def find_peers(sic: str | None = None, like: str | None = None, min_revenue_m: f
            md_table(["Ticker", "Company", "SIC", "State", f"Revenue CY{yr} ($M)", "Operating margin", f"Total assets ($M, end {yr})",
                      "Period end", "Filing"], shown), "",
            (f"{len(rows) - len(shown)} more not shown: raise --limit or narrow the revenue or asset range.\n" if len(rows) > len(shown) else "") +
-           "_A starting list, not a comp set: SIC codes are assigned by the filer and coarse. Read each business description "
+           "_Latest figures: the screen cannot be run as of a past date, so for an old valuation date check each name "
+           "existed and filed then (filings TICKER --before DATE). "
+           "A starting list, not a comp set: SIC codes are assigned by the filer and coarse. Read each business description "
            "(profile) before keeping a name. Blank revenue: the company did not tag revenue for that year under the common "
            "tags (banks, insurers and REITs use others), or files in IFRS."
            + (f" {skipped} filers without a revenue figure were left out by the revenue bounds." if skipped else "") + "_",

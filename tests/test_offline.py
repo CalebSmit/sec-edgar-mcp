@@ -586,6 +586,24 @@ class SimulatedAnalystFindings(unittest.TestCase):
                           ("us-gaap_CapitalLeaseObligationsNoncurrent", "Non-current lease liabilities", "LongTermDebt", [27.2])])
         self.assertIsNone(analysis.balance_lines(sam, D)["debt"])     # Boston Beer 2019: no borrowings
 
+    def test_a_total_that_mixes_operating_leases_with_borrowings(self):
+        import analysis
+        D = "2023-12-31"
+        wso = frame([D], [("us-gaap_LongTermLineOfCredit", "Borrowings under revolving credit agreement", "LongTermDebt", [15.4]),
+                          ("wso_OperatingLeaseLiabilitiesNetOfCurrentPortion", "Operating lease liabilities, net of current portion", "LongTermDebt", [276.9]),
+                          ("us-gaap_FinanceLeaseLiabilityNoncurrent", "Finance lease liabilities, net of current portion", "LongTermDebt", [12.2]),
+                          ("us-gaap_LongTermDebtAndCapitalLeaseObligations", "Total long-term obligations", "LongTermDebt", [304.5])])
+        self.assertAlmostEqual(analysis.balance_lines(wso, D)["debt"], 27.6)      # was 304.5 on the ratios sheet
+
+    def test_the_analysts_own_label_for_a_company_with_no_ticker(self):
+        labels, mapping = tools.idents(["SAM", "BREW=892222"])
+        try:
+            self.assertEqual(labels, ["SAM", "BREW"])
+            self.assertEqual(tools._ALIAS["BREW"], 892222)
+            self.assertEqual(mapping["892222"], "BREW")
+        finally:
+            tools._ALIAS.clear()
+
     def test_a_cash_total_already_holds_the_investments(self):
         import analysis
         D = "2026-09-30"

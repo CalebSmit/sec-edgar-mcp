@@ -418,7 +418,10 @@ def balance_lines(df, col) -> dict:
             acc += rows_[j][col]
             parts.append(rows_[j])
             if abs(acc - v) <= 0.005 * abs(v):
-                return all(re.search(r"(?i)lease", str(x.get("label", ""))) for x in parts)
+                # every part a lease line, or any part an operating lease (Watsco in 2023: borrowings 15.4 +
+                # operating leases 276.9 + finance leases 12.2 = "Total long-term obligations" 304.5): the
+                # total is not debt, its non-lease parts are
+                return all(re.search(r"(?i)lease", str(x.get("label", ""))) for x in parts) or any(leases_only(x) for x in parts)
         return False
     lease_totals = {id(rows_[i]) for i in range(len(rows_))
                     if str(rows_[i].get("label", "")).strip().lower().startswith("total") and rows_[i].get("standard_concept") in debt_stds
@@ -950,8 +953,15 @@ def snapshot(c, f, all_filings) -> dict:
                 notes.append(f"the LTM includes the 53-week fiscal year ended {tools.period(k)}: about one extra week of "
                              "revenue, which flatters growth and the comparison with a year earlier")
         basis = f"LTM ended {str(tools.period(f))[:10]}"
+    # the fiscal year's lines too: Constellation's 10-Q shows only "Depreciation" and its 10-K also "Impairment
+    # and amortization of intangible assets", so the note named one line while the LTM held both
+    if not f.form.startswith(tools.ANNUAL) and locals().get("fl_lab") and len(str(locals().get("fl_lab"))) > len(da_lab or ""):
+        da_lab = str(locals().get("fl_lab"))
     if da_lab and not re.fullmatch(r"(?i)depreciation,? (depletion )?and amortization", da_lab.strip()):
         notes.append(f'D&A = "{da_lab}"')
+    if da_lab and re.search(r"(?i)impairment", da_lab):
+        notes.append("the D&A line combines amortization with impairment, which the statement does not split: EBITDA here is "
+                     "higher by any impairment inside it (find the amount with footnotes X \"impairment\")")
     # EBIT: operating income as reported; without one, pretax income + interest expense, and say so
     lines["ebit"], ebit_note = built_ebit(lines)
     if ebit_note:
@@ -1461,6 +1471,13 @@ def context_flags(c, s: dict, as_of: str | None = None) -> list[str]:
     out = []
     f = s["filing"]
     end = as_of or date.today().isoformat()
+    try:
+        for e in events(c, as_of=as_of):
+            if "NON-RELIANCE" in e:      # it was in the margins detail only: the pack and the workbook never showed it
+                out.append("NON-RELIANCE 8-K filed " + e[:10] + ": the company said past financial statements should not be "
+                           "relied on (a restatement). Check which periods before using any figure")
+    except Exception:
+        pass
     try:
         age = (date.fromisoformat(end) - date.fromisoformat(str(s["period_end"])[:10])).days
         if age > 400:      # United Bancshares' last report on EDGAR is for 2022: priced at today's price with no word

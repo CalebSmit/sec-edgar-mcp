@@ -239,7 +239,9 @@ def get_notes(ticker: str, note: str | None = None, form: str | None = None, whi
             pick = best[1]
             others = ", ".join(f"{n.number} {n.title} ({k})" for k, n in sorted(counts, key=lambda x: -x[0])[1:4])
             lead = (f'_No note is titled "{note}". Note {pick.number} ({pick.title}) mentions it most ({best[0]} times)'
-                    + (f"; also: {others}" if others else "") + "._\n\n")
+                    + (f"; also: {others}" if others else "") + "."
+                    + (" A 10-Q carries only the notes that changed: the annual report has them all (--form 10-K --which <year>)."
+                       if not f.form.startswith(tools.ANNUAL) else "") + "_\n\n")
     if pick is None:
         raise UserError(f'No note matching "{note}". Notes: ' + "; ".join(f"{n.number} {n.title}" for n in notes))
     md = pick.to_markdown()

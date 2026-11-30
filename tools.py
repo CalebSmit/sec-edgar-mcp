@@ -278,6 +278,14 @@ def idents(tickers: list[str]) -> tuple[list[str], dict[str, str]]:
     out, mapping = [], {}
     for t in tickers:
         raw = t.strip()
+        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9.\- ]{0,14})[=:](\d{3,10})", raw)
+        if m:      # BREW=892222: the analyst's own label for a company with no ticker now (its old symbol)
+            label = m.group(1).strip().upper()
+            _ALIAS[label] = int(m.group(2))
+            mapping[m.group(2)] = label
+            mapping[raw.upper()] = label
+            out.append(label)
+            continue
         if not (raw.isdigit() or " " in raw or len(raw) > 6):
             out.append(raw.upper())
             continue

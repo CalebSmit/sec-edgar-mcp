@@ -95,7 +95,8 @@ say so, and that it may be stale against the valuation date.
 over or delisted (Activision, Tiffany, Xilinx). Their filings are all still on EDGAR under the CIK. Wherever a
 ticker goes, a CIK or the full company name works too: `multiples "activision blizzard" 743988 TTWO --as-of
 2021-12-31 --prices "activision blizzard=66.53,743988=212,TTWO=177.7"`. `search "company name"` lists every
-filer with that name, current or not, with its CIK. Old tickers are not kept: use the name.
+filer with that name, current or not, with its CIK. Old tickers are not kept: use the name, and to keep the
+old symbol as the row label write `BREW=892222` (label=CIK) in the comp list, with the price as `BREW=13.99`.
 
 Answering "why", in this order:
 1. Lead with the comp-set table, then one short paragraph per company.

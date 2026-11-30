@@ -92,7 +92,7 @@ def multiples(tickers: list[str], prices: dict | None = None, as_of: str | None 
         rec = {"ticker": t, "company": c.name, "currency": cur, "basis": s["basis"], "price": float(p), "price_source": psrc,
                "shares": s["shares"], "market_cap": mcap, "ev": ev, "ltm_revenue": dens["revenue"], "ltm_ebitda": dens["ebitda"],
                "ltm_ebit": dens["ebit"], "ltm_net_income": dens["net_income"], "book_equity": dens["equity"],
-               "debt": B["debt"], "pref_nci": (B["pref"] or 0) + (B["nci"] or 0), "cash": B["cash"], "financial": bool(kind),
+               "debt": B["debt"] if B["debt"] is not None or kind else 0.0, "pref_nci": (B["pref"] or 0) + (B["nci"] or 0), "cash": B["cash"], "financial": bool(kind),
                "balance_sheet_date": s["bs_date"], "filing": s["filing"].accession_no,
                "shares_date": str(s.get("shares_date") or "")[:10],
                "debt_lines": "; ".join(B["lines"]["Debt"]) or "none found", "cash_lines": "; ".join(B["lines"]["Cash"]),
